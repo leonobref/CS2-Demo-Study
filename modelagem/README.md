@@ -6,6 +6,7 @@ Módulos da pasta `modelagem/`. Rode os comandos a partir da raiz do projeto:
 |---|---|
 | `cs2_model_data.py` | Monta o dataset por round (alvo `t_win`) e por lado (cestas para regras) direto do `cs2.db` |
 | `cs2_classification.py` | Dummy, Regressão Logística, Árvore de Decisão, Random Forest e XGBoost, com validação cruzada agrupada por série |
+| `cs2_robustness.py` | Ablação, intervalos por série, calibração, importância por grupo, ajuste aninhado e avaliação por equipe |
 | `cs2_rules.py` | Apriori / FP-Growth com consequente fixo no resultado do round, poda de redundância e teste de Fisher com correção de Benjamini-Hochberg |
 
 ## Instalação
@@ -23,7 +24,10 @@ python modelagem/cs2_model_data.py cs2.db --output datasets/
 # 2. Classificação (~10 min com importância por permutação; --perm-repeats 0 para teste rápido)
 python modelagem/cs2_classification.py --csv datasets/model_rounds.csv --output results/classificacao
 
-# 3. Regras de associação
+# 3. Análises complementares (ablação, IC, calibração, ajuste; ~8 min, --skip-tuning para rápido)
+python modelagem/cs2_robustness.py --csv datasets/model_rounds.csv --output results/robustez
+
+# 4. Regras de associação
 python modelagem/cs2_rules.py --csv datasets/model_rounds.csv --output results/regras
 python modelagem/cs2_rules.py --csv datasets/model_rounds.csv --lado T  --output results/regras_T
 python modelagem/cs2_rules.py --csv datasets/model_rounds.csv --lado CT --output results/regras_CT

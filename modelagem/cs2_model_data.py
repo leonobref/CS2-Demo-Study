@@ -53,8 +53,8 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # raiz: cs2_common
-from cs2_common import (SIDES, TICKRATE, buy_types, fill_kill_teams, is_enemy_kill,
-                        is_pistol_round, live_only, series_key, side_lookup)
+from cs2_common import (SIDES, TICKRATE, canonical_team, fill_kill_teams, is_enemy_kill,
+                        is_pistol_round, live_only, series_key, side_lookup, team_buys)
 
 log = logging.getLogger("cs2_model_data")
 
@@ -82,7 +82,7 @@ def load_tables(db_path: str) -> dict:
             "matches": _read(conn, "SELECT id AS match_id, demo_file, map_name FROM matches"),
             "rounds": _read(conn, """
                 SELECT match_id, round_num, tick_start, tick_freeze_end, tick_round_end,
-                       winner_team, win_reason_label
+                       winner_team, win_reason_label, t_team_name, ct_team_name
                 FROM rounds
                 WHERE round_num > 0 AND winner_team IN ('T', 'CT')
             """),
@@ -135,7 +135,6 @@ def economy_features(economy: pd.DataFrame) -> pd.DataFrame:
     g = economy.groupby(["match_id", "round_num", "team_label"])
     agg = g.agg(
         equip_total=("equip_value", "sum"),
-        equip_mean=("equip_value", "mean"),
         equip_inicio_total=("equip_start", "sum"),
         dinheiro_total=("money_start", "sum"),
         rifles=("has_rifle", "sum"),
@@ -145,7 +144,7 @@ def economy_features(economy: pd.DataFrame) -> pd.DataFrame:
         defusers=("has_defuser", "sum"),
         n_players=("steam_id", "nunique"),
     ).reset_index()
-    agg["buy_team"] = buy_types(agg, "equip_mean")
+    agg = agg.merge(team_buys(economy), on=["match_id", "round_num", "team_label"])
 
     wide = agg.pivot(index=["match_id", "round_num"], columns="team_label")
     wide.columns = [f"{side.lower()}_{col}" for col, side in wide.columns]
@@ -305,6 +304,9 @@ def build_round_dataset(db_path: str) -> pd.DataFrame:
 
     df = rounds.merge(t["matches"], on="match_id", how="left")
     df["series"] = df["demo_file"].apply(series_key)
+    # Só para a avaliação por equipe; não são variáveis dos modelos
+    for side in ("t", "ct"):
+        df[f"{side}_team"] = df[f"{side}_team_name"].map(canonical_team)
     df["t_win"] = (df["winner_team"] == "T").astype(int)
     df["is_pistol"] = df["round_num"].map(is_pistol_round).astype(int)
     df["phase"] = df["round_num"].apply(round_phase)
@@ -331,8 +333,8 @@ def build_round_dataset(db_path: str) -> pd.DataFrame:
     if constant:
         log.warning(f"  ⚠ Variáveis constantes (provável falha de extração): {constant}")
 
-    keep = (["match_id", "series", "map_name", "round_num", "phase", "winner_team",
-             "win_reason_label", "t_win", "is_pistol", "t_buy_team", "ct_buy_team", "opening_side"]
+    keep = (["match_id", "series", "t_team", "ct_team", "map_name", "round_num", "phase",
+             "winner_team", "win_reason_label", "t_win", "is_pistol", "t_buy_team", "ct_buy_team", "opening_side"]
             + [c for c in PRE_ROUND_FEATURES + IN_ROUND_FEATURES + DIFF_COLUMNS
                if c not in ("round_num",)])
     keep = list(dict.fromkeys(c for c in keep if c in df.columns))
