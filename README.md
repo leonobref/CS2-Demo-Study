@@ -1,0 +1,58 @@
+# CS2 Demo Study (TCC)
+
+Extração, análise e modelagem de demos profissionais de CS2.
+
+```
+demos/*.dem → cs2_pipeline (cs2_extractors) → cs2.db ─┬→ cs2_preparation → tabelas feat_*
+                                                      ├→ cs2_eda         → plots/
+                                                      └→ cs2_model_data ─┬→ cs2_classification
+                                                                         └→ cs2_rules
+```
+
+Regras usadas por mais de um módulo (trades, lados, série, amostragem) ficam em
+`cs2_common.py`. A modelagem está descrita em `README_modelagem.md`.
+
+## Instalação
+
+Use **Python 3.12** (as versões fixadas não têm pacote para o 3.15).
+
+```bash
+py -3.12 -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+O demoparser2 precisa ser 0.42.2: a 0.41.3 não lê parte das demos da BLAST Rivals 2026.
+
+## Execução
+
+```bash
+python cs2_pipeline.py demos/ --db sqlite:///cs2.db    # --skip-ticks: rápido, sem heatmaps
+python cs2_preparation.py cs2.db
+python cs2_eda.py cs2.db --output plots
+```
+
+Cada confronto deve ficar em uma pasta com `-vs-` no nome; a pasta identifica a
+série e distingue demos homônimas. Cada demo é gravada em uma única transação.
+Bancos de formato antigo são recusados: renomeie e gere outro.
+
+## Convenções do banco
+
+- `rounds.round_num`: contador oficial da demo (`total_rounds_played` + 1).
+- `tick_round_end`: decisão do round; `tick_end`: fim oficial (inclui exit kills).
+- `t_score`/`ct_score`: placar da equipe que jogou naquele lado, após o round.
+- `economy.money_start`: caixa no início; `equip_start`: equipamento trazido do round anterior.
+- `grenades.det_*`: ponto de detonação. Molotov e incendiária aparecem como `Inferno`.
+- `round_num = -1`: fora de round válido (warmup, faca, trecho reiniciado).
+- Nomes de times ficam como na demo; a análise os unifica por `TEAM_ALIASES`
+  (`cs2_common.py`). Ao incluir torneios novos, confira se há variações.
+- Heatmaps e `feat_zones` não incluem o freeze time.
+- `t_killed` = os T foram eliminados (vitória CT).
+
+`cs2_schema.sql` é só referência: quem cria as tabelas é o `cs2_pipeline.py`.
+
+## Testes
+
+```bash
+python -m unittest discover tests
+```

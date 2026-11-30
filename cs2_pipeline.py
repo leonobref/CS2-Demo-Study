@@ -41,12 +41,14 @@ from pathlib import Path
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
 import pandas as pd
-from sqlalchemy import create_engine, text, MetaData, Table, Column
-from sqlalchemy import Integer, BigInteger, SmallInteger, Float, Boolean, Text
+from sqlalchemy import create_engine, event, inspect, text, MetaData, Table, Column
+from sqlalchemy import ForeignKey, UniqueConstraint
+from sqlalchemy import Integer, SmallInteger, Float, Text
 from tqdm import tqdm
 
 # Módulo de extração (mesmo diretório)
 sys.path.insert(0, str(Path(__file__).parent))
+from cs2_common import demo_key
 from cs2_extractors import extract_all
 
 # =============================================================================
@@ -75,6 +77,7 @@ t_matches = Table("matches", metadata,
     Column("tick_count",    Integer),
     Column("round_count",   Integer),
     Column("duration_secs", Float),
+    Column("tick_rate",     Integer),
 )
 
 t_players = Table("players", metadata,
@@ -85,31 +88,35 @@ t_players = Table("players", metadata,
 )
 
 t_match_players = Table("match_players", metadata,
-    Column("match_id",   Integer, nullable=False),
-    Column("steam_id",   Text,    nullable=False),
+    Column("match_id",   Integer, ForeignKey("matches.id", ondelete="CASCADE"), primary_key=True),
+    Column("steam_id",   Text,    ForeignKey("players.steam_id"), primary_key=True),
     Column("team_label", Text),
     Column("team_name",  Text),
 )
 
 t_rounds = Table("rounds", metadata,
     Column("id",                Integer, primary_key=True, autoincrement=True),
-    Column("match_id",          Integer, nullable=False),
+    Column("match_id",          Integer, ForeignKey("matches.id", ondelete="CASCADE"), nullable=False),
     Column("round_num",         Integer),
     Column("tick_start",        Integer),
     Column("tick_freeze_end",   Integer),
+    Column("tick_round_end",    Integer),
     Column("tick_end",          Integer),
     Column("winner_team",       Text),
     Column("winner_team_name",  Text),
+    Column("t_team_name",       Text),
+    Column("ct_team_name",      Text),
     Column("win_reason",        Integer),
     Column("win_reason_label",  Text),
     Column("t_score",           Integer),
     Column("ct_score",          Integer),
+    UniqueConstraint("match_id", "round_num"),
 )
 
 t_kills = Table("kills", metadata,
     Column("id",                Integer, primary_key=True, autoincrement=True),
-    Column("match_id",          Integer,    nullable=False),
-    Column("round_id",          Integer),
+    Column("match_id",          Integer, ForeignKey("matches.id", ondelete="CASCADE"), nullable=False),
+    Column("round_id",          Integer, ForeignKey("rounds.id")),
     Column("tick",              Integer),
     Column("round_num",         Integer),
     Column("attacker_steam_id", Text),
@@ -137,8 +144,8 @@ t_kills = Table("kills", metadata,
 
 t_grenades = Table("grenades", metadata,
     Column("id",                Integer, primary_key=True, autoincrement=True),
-    Column("match_id",          Integer,    nullable=False),
-    Column("round_id",          Integer),
+    Column("match_id",          Integer, ForeignKey("matches.id", ondelete="CASCADE"), nullable=False),
+    Column("round_id",          Integer, ForeignKey("rounds.id")),
     Column("tick",              Integer),
     Column("round_num",         Integer),
     Column("thrower_steam_id",  Text),
@@ -154,12 +161,13 @@ t_grenades = Table("grenades", metadata,
 
 t_economy = Table("economy", metadata,
     Column("id",           Integer, primary_key=True, autoincrement=True),
-    Column("match_id",     Integer,    nullable=False),
-    Column("round_id",     Integer),
+    Column("match_id",     Integer, ForeignKey("matches.id", ondelete="CASCADE"), nullable=False),
+    Column("round_id",     Integer, ForeignKey("rounds.id")),
     Column("steam_id",     Text),
     Column("round_num",    Integer),
     Column("team_label",   Text),
     Column("money_start",  Integer),
+    Column("equip_start",  Integer),
     Column("equip_value",  Integer),
     Column("money_spent",  Integer),
     Column("buy_type",     Text),
@@ -168,12 +176,13 @@ t_economy = Table("economy", metadata,
     Column("has_armor",    Integer),
     Column("has_helmet",   Integer),
     Column("has_defuser",  Integer),
+    UniqueConstraint("match_id", "steam_id", "round_num"),
 )
 
 t_player_ticks = Table("player_ticks", metadata,
     Column("id",            Integer, primary_key=True, autoincrement=True),
-    Column("match_id",      Integer,    nullable=False),
-    Column("round_id",      Integer),
+    Column("match_id",      Integer, ForeignKey("matches.id", ondelete="CASCADE"), nullable=False),
+    Column("round_id",      Integer, ForeignKey("rounds.id")),
     Column("steam_id",      Text),
     Column("tick",          Integer),
     Column("round_num",     SmallInteger),
@@ -229,6 +238,10 @@ INDEX_DDL = [
 def build_engine(db_url: str):
     if db_url.startswith("sqlite"):
         engine = create_engine(db_url, connect_args={"check_same_thread": False})
+        @event.listens_for(engine, "connect")
+        def _fk_on(dbapi_con, _record):
+            dbapi_con.execute("PRAGMA foreign_keys=ON")
+
         with engine.connect() as c:
             c.execute(text("PRAGMA journal_mode=WAL"))
             c.execute(text("PRAGMA synchronous=NORMAL"))
@@ -240,7 +253,20 @@ def build_engine(db_url: str):
     return engine
 
 
+def check_schema(engine):
+    """Recusa banco criado por versão anterior, em vez de misturar os formatos."""
+    insp = inspect(engine)
+    for t in ALL_TABLES:
+        if insp.has_table(t.name):
+            missing = {c.name for c in t.columns} - {c["name"] for c in insp.get_columns(t.name)}
+            if missing:
+                raise SystemExit(
+                    f"❌ O banco tem formato antigo (tabela {t.name} sem {sorted(missing)}).\n"
+                    "   Renomeie-o (ex.: cs2.db.bak-antigo) e rode o pipeline para gerar um novo.")
+
+
 def init_schema(engine):
+    check_schema(engine)
     metadata.create_all(engine)
     with engine.connect() as c:
         for ddl in INDEX_DDL:
@@ -249,37 +275,23 @@ def init_schema(engine):
     log.info("✅ Schema e índices criados.")
 
 # =============================================================================
-# HELPERS DE INSERÇÃO
+# INSERÇÃO DE UMA DEMO
 # =============================================================================
 
-def _is_processed(engine, demo_file: str) -> bool:
-    with engine.connect() as c:
-        row = c.execute(
-            text("SELECT id FROM matches WHERE demo_file = :f"),
-            {"f": demo_file}
-        ).fetchone()
-    return row is not None
+def _match_id(conn, demo_file: str):
+    row = conn.execute(text("SELECT id FROM matches WHERE demo_file = :f"),
+                       {"f": demo_file}).fetchone()
+    return row[0] if row else None
 
 
-def _delete_match(engine, demo_file: str):
-    """Remove todos os dados de uma demo para permitir reprocessamento."""
-    with engine.connect() as c:
-        row = c.execute(
-            text("SELECT id FROM matches WHERE demo_file = :f"),
-            {"f": demo_file}
-        ).fetchone()
-        if row is None:
-            return
-        mid = row[0]
-        for tbl in ["economy", "kills", "grenades", "player_ticks", "rounds", "match_players"]:
-            c.execute(text(f"DELETE FROM {tbl} WHERE match_id = :mid"), {"mid": mid})
-        c.execute(text("DELETE FROM matches WHERE id = :mid"), {"mid": mid})
-        c.commit()
-    log.info(f"🗑  Dados de '{demo_file}' removidos (match_id={mid}).")
+def _delete_match(conn, match_id: int):
+    """Remove todos os dados de uma demo (mesma transação da reinserção)."""
+    for tbl in ["economy", "kills", "grenades", "player_ticks", "rounds", "match_players"]:
+        conn.execute(text(f"DELETE FROM {tbl} WHERE match_id = :mid"), {"mid": match_id})
+    conn.execute(text("DELETE FROM matches WHERE id = :mid"), {"mid": match_id})
 
 
 def _upsert_player(conn, steam_id, name, now):
-    """Upsert idempotente de jogador."""
     conn.execute(text("""
         INSERT INTO players (steam_id, last_known_name, first_seen_at, last_seen_at)
         VALUES (:sid, :name, :now, :now)
@@ -289,203 +301,107 @@ def _upsert_player(conn, steam_id, name, now):
     """), {"sid": steam_id, "name": name, "now": now})
 
 
-def _bulk_insert(engine, table, df: pd.DataFrame, chunk_size: int = 50_000, label: str = ""):
-    """Insert em chunks com barra de progresso."""
+def _bulk_insert(conn, table, df: pd.DataFrame, chunk_size: int = 50_000) -> int:
+    """Insere em chunks, dentro da transação aberta em `conn`."""
     if df is None or df.empty:
         return 0
-
-    # Filtra apenas colunas existentes na tabela (exclui id — gerado pelo banco)
-    valid_cols = {c.name for c in table.columns} - {"id"}
-    df = df[[c for c in df.columns if c in valid_cols]].copy()
-
-    # Converte extensões de tipo do pandas (StringDtype, BooleanDtype, etc.)
-    # e inteiros sem sinal para tipos que o SQLite/SQLAlchemy aceitam
-    for col in df.columns:
-        if hasattr(df[col].dtype, "numpy_dtype"):
-            df[col] = df[col].astype(object)
-        elif pd.api.types.is_unsigned_integer_dtype(df[col]):
-            df[col] = df[col].astype("int64")
-    df = df.where(pd.notnull(df), None)
-
-    total = len(df)
-
-    df.to_sql(
-        table.name,
-        engine,
-        if_exists="append",
-        index=False,
-        chunksize=chunk_size,
-    )
-
-    return total
+    cols = [c for c in table.columns if c.name != "id" and c.name in df.columns]
+    names = [c.name for c in cols]
+    for start in range(0, len(df), chunk_size):
+        part = df.iloc[start:start + chunk_size]
+        values = []
+        for c in cols:
+            v = part[c.name].tolist()
+            cast = int if isinstance(c.type, Integer) else None
+            values.append([None if x is None or x != x else (cast(x) if cast else x) for x in v])
+        conn.execute(table.insert(), [dict(zip(names, row)) for row in zip(*values)])
+    return len(df)
 
 
-def _get_round_id_map(engine, match_id: int) -> dict:
-    """Retorna {round_num: round.id} para o match."""
-    with engine.connect() as c:
-        rows = c.execute(
-            text("SELECT id, round_num FROM rounds WHERE match_id = :mid"),
-            {"mid": match_id}
-        ).fetchall()
-    return {r[1]: r[0] for r in rows}
-
-
-def _attach_round_id(df: pd.DataFrame, round_id_map: dict) -> pd.DataFrame:
-    if df is None or df.empty or "round_num" not in df.columns:
-        return df
-    df = df.copy()
-    df["round_id"] = df["round_num"].map(round_id_map)
-    return df
-
-# =============================================================================
-# INSERÇÃO DE UMA DEMO
-# =============================================================================
-
-def _insert_demo(engine, demo_path: str, tick_rate: int, chunk_size: int,
-                 force: bool = False) -> dict:
+def _insert_demo(engine, demo_path: str, demo_file: str, tick_rate: int, chunk_size: int,
+                 force: bool = False, with_ticks: bool = True) -> dict:
     """
-    Extrai e insere todos os dados de uma demo no banco.
-    Retorna dict de status.
+    Extrai e insere uma demo em UMA transação: ou entra inteira, ou nada entra.
+    Com --force, os dados antigos só são apagados se a nova extração der certo.
     """
-    demo_file = Path(demo_path).name
-    result    = {"demo": demo_file, "status": "ok", "rows": {}, "error": None}
-
-    if _is_processed(engine, demo_file):
-        if force:
-            _delete_match(engine, demo_file)
-        else:
+    result = {"demo": demo_file, "status": "ok", "rows": {}, "error": None}
+    t0 = time.time()
+    try:
+        with engine.connect() as conn:
+            exists = _match_id(conn, demo_file) is not None
+        if exists and not force:
             log.info(f"⏭  Pulando (já processada): {demo_file}")
             result["status"] = "skipped"
             return result
 
-    t_total = time.time()
+        data = extract_all(demo_path, tick_rate=tick_rate, with_ticks=with_ticks)
+        rounds, economy, kills, ticks = (data[k] for k in ("rounds", "economy", "kills", "ticks"))
+        now = pd.Timestamp.now("UTC").isoformat()
 
-    try:
-        # ── 1. Extrair tudo ──────────────────────────────────────────────────
-        data = extract_all(demo_path, tick_rate=tick_rate)
+        with engine.begin() as conn:
+            old = _match_id(conn, demo_file)
+            if old is not None:
+                _delete_match(conn, old)
 
-        header   = data["header"]
-        rounds   = data["rounds"]
-        kills    = data["kills"]
-        grenades = data["grenades"]
-        economy  = data["economy"]
-        ticks    = data["ticks"]
+            match_id = conn.execute(t_matches.insert().values(
+                demo_file=demo_file,
+                map_name=data["header"].get("map_name", "unknown"),
+                server_name=data["header"].get("server_name", ""),
+                processed_at=now,
+                tick_count=int(ticks["tick"].nunique()) if not ticks.empty else 0,
+                round_count=len(rounds),
+                duration_secs=data["duration_secs"],
+                tick_rate=tick_rate,
+            )).inserted_primary_key[0]
 
-        # Drop coaches/spectators (team_num 0 or 1 — only 2=T and 3=CT are players)
-        if not ticks.empty and "team" in ticks.columns:
-            ticks = ticks[ticks["team"].isin([2, 3])]
+            names = {}
+            for df, sid, name in [(economy, "steam_id", "player_name"),
+                                  (kills, "victim_steam_id", "victim_name"),
+                                  (kills, "attacker_steam_id", "attacker_name")]:
+                if not df.empty:
+                    for s, n in df[[sid, name]].drop_duplicates(sid).itertuples(index=False):
+                        if pd.notna(s):
+                            names.setdefault(s, n if pd.notna(n) else None)
+            for s, n in sorted(names.items()):
+                _upsert_player(conn, s, n, now)
 
-        now = pd.Timestamp.utcnow().isoformat()
+            # Lado e equipe de cada jogador no primeiro round em que aparece
+            mp = (economy.sort_values("round_num").drop_duplicates("steam_id")
+                  .merge(rounds[["round_num", "t_team_name", "ct_team_name"]], on="round_num"))
+            _bulk_insert(conn, t_match_players, pd.DataFrame({
+                "match_id": match_id,
+                "steam_id": mp["steam_id"],
+                "team_label": mp["team_label"],
+                "team_name": mp["t_team_name"].where(mp["team_label"] == "T", mp["ct_team_name"]),
+            }))
 
-        # ── 2. Inserir match ─────────────────────────────────────────────────
-        with engine.connect() as conn:
-            res = conn.execute(t_matches.insert().values(
-                demo_file    = demo_file,
-                map_name     = header.get("map_name", "unknown"),
-                server_name  = header.get("server_name", ""),
-                processed_at = now,
-                tick_count   = int(ticks["tick"].nunique()) if not ticks.empty and "tick" in ticks.columns else 0,
-                round_count  = len(rounds),
-                duration_secs= round(ticks["tick"].nunique() / 64, 1) if not ticks.empty and "tick" in ticks.columns else 0,
-            ))
-            match_id = res.inserted_primary_key[0]
-            conn.commit()
+            result["rows"]["rounds"] = _bulk_insert(conn, t_rounds, rounds.assign(match_id=match_id))
+            round_ids = {n: i for n, i in conn.execute(
+                text("SELECT round_num, id FROM rounds WHERE match_id = :m"), {"m": match_id})}
 
-        log.info(f"  🆔 match_id={match_id} | mapa={header.get('map_name','?')}")
+            for key, table in [("kills", t_kills), ("grenades", t_grenades),
+                               ("economy", t_economy), ("ticks", t_player_ticks)]:
+                df = data[key]
+                if not df.empty:
+                    df = df.assign(match_id=match_id, round_id=df["round_num"].map(round_ids))
+                    result["rows"][key] = _bulk_insert(conn, table, df, chunk_size)
 
-        # ── 3. Jogadores únicos ──────────────────────────────────────────────
-        all_players = {}
-        for df_src, sid_col, name_col in [
-            (ticks,    "steam_id", "player_name"),
-            (kills,    "attacker_steam_id", "attacker_name"),
-            (kills,    "victim_steam_id",   "victim_name"),
-            (grenades, "thrower_steam_id",  "thrower_name"),
-        ]:
-            if df_src is None or df_src.empty:
-                continue
-            if sid_col in df_src.columns:
-                sub = df_src[[sid_col] + ([name_col] if name_col in df_src.columns else [])].drop_duplicates(sid_col)
-                for _, row in sub.iterrows():
-                    sid = row[sid_col]
-                    if pd.notna(sid) and sid not in all_players:
-                        all_players[sid] = row.get(name_col, "")
-
-        with engine.connect() as conn:
-            for sid, name in all_players.items():
-                _upsert_player(conn, sid, name, now)
-            conn.commit()
-
-        log.info(f"  👥 {len(all_players)} jogadores registrados")
-
-        # ── 4. Match players ─────────────────────────────────────────────────
-        if not ticks.empty and "steam_id" in ticks.columns:
-            mp_cols = ["steam_id"] + (["team_label"] if "team_label" in ticks.columns else [])
-            mp = ticks[mp_cols].drop_duplicates("steam_id").copy()
-            mp["match_id"] = match_id
-            # Mapeia o lado inicial (T/CT) para o nome real do time
-            team_names = data.get("team_names", {})
-            if team_names and "team_label" in mp.columns:
-                mp["team_name"] = mp["team_label"].map(team_names)
-            else:
-                mp["team_name"] = None
-            with engine.connect() as conn:
-                conn.execute(t_match_players.insert(), mp.to_dict("records"))
-                conn.commit()
-
-        # ── 5. Rounds ────────────────────────────────────────────────────────
-        if not rounds.empty:
-            rounds_to_insert = rounds.copy()
-            rounds_to_insert["match_id"] = match_id
-            _bulk_insert(engine, t_rounds, rounds_to_insert, label="rounds   ")
-            result["rows"]["rounds"] = len(rounds)
-
-        round_id_map = _get_round_id_map(engine, match_id)
-
-        # ── 6. Kills ─────────────────────────────────────────────────────────
-        if not kills.empty:
-            kills_ins = kills.copy()
-            kills_ins["match_id"] = match_id
-            kills_ins = _attach_round_id(kills_ins, round_id_map)
-            n = _bulk_insert(engine, t_kills, kills_ins, chunk_size, label="kills    ")
-            result["rows"]["kills"] = n
-            log.info(f"  🔫 {n:,} kills inseridas")
-
-        # ── 7. Grenades ──────────────────────────────────────────────────────
-        if not grenades.empty:
-            gren_ins = grenades.copy()
-            gren_ins["match_id"] = match_id
-            gren_ins = _attach_round_id(gren_ins, round_id_map)
-            n = _bulk_insert(engine, t_grenades, gren_ins, chunk_size, label="granadas ")
-            result["rows"]["grenades"] = n
-            log.info(f"  💣 {n:,} granadas inseridas")
-
-        # ── 8. Economy ───────────────────────────────────────────────────────
-        if not economy.empty:
-            econ_ins = economy.copy()
-            econ_ins["match_id"] = match_id
-            econ_ins = _attach_round_id(econ_ins, round_id_map)
-            n = _bulk_insert(engine, t_economy, econ_ins, chunk_size, label="economia ")
-            result["rows"]["economy"] = n
-            log.info(f"  💰 {n:,} snapshots de economia inseridos")
-
-        # ── 9. Player ticks ──────────────────────────────────────────────────
-        if not ticks.empty:
-            ticks_ins = ticks.copy()
-            ticks_ins["match_id"] = match_id
-            ticks_ins = _attach_round_id(ticks_ins, round_id_map)
-            n = _bulk_insert(engine, t_player_ticks, ticks_ins, chunk_size, label="ticks    ")
-            result["rows"]["ticks"] = n
-            log.info(f"  📍 {n:,} ticks inseridos")
-
-        elapsed = time.time() - t_total
-        log.info(f"✅ {demo_file} concluído em {elapsed:.1f}s")
-
+        log.info(f"✅ {demo_file} concluído em {time.time() - t0:.1f}s | {result['rows']}")
     except Exception as e:
         result["status"] = "error"
-        result["error"]  = str(e)
-        log.error(f"❌ Erro em {demo_file}: {e}", exc_info=True)
-
+        result["rows"] = {}
+        result["error"] = f"{type(e).__name__}: {e}"
+        log.error(f"❌ Erro em {demo_file} (nada foi gravado): {e}", exc_info=True)
     return result
+
+
+def _worker(db_url: str, *args) -> dict:
+    """Cada processo cria a própria engine (engines não são serializáveis)."""
+    engine = build_engine(db_url)
+    try:
+        return _insert_demo(engine, *args)
+    finally:
+        engine.dispose()
 
 
 # =============================================================================
@@ -499,6 +415,7 @@ def run_pipeline(
     workers:    int = 1,
     chunk_size: int = 50_000,
     force:      bool = False,
+    with_ticks: bool = True,
 ):
     """
     Executa o pipeline completo em um arquivo ou diretório de demos.
@@ -514,6 +431,14 @@ def run_pipeline(
         log.error("Nenhuma demo .dem encontrada.")
         sys.exit(1)
 
+    jobs = [(str(d), demo_key(d), tick_rate, chunk_size, force, with_ticks) for d in demos]
+    keys = [job[1] for job in jobs]
+    dup = sorted({k for k in keys if keys.count(k) > 1})
+    if dup:
+        log.error(f"Demos diferentes com o mesmo nome: {dup}. Coloque cada confronto "
+                  f"em uma pasta '<evento>-<time>-vs-<time>-...'.")
+        sys.exit(1)
+
     log.info(f"🎯 {len(demos)} demo(s) | db={db_url} | tick_rate={tick_rate}")
 
     # SQLite não suporta escrita paralela
@@ -524,17 +449,18 @@ def run_pipeline(
     results = []
 
     if workers <= 1:
-        for demo in demos:
-            r = _insert_demo(engine, str(demo), tick_rate, chunk_size, force=force)
-            results.append(r)
+        for job in tqdm(jobs, desc="demos", disable=None):
+            results.append(_insert_demo(engine, *job))
     else:
+        engine.dispose()
         with ProcessPoolExecutor(max_workers=workers) as ex:
-            futures = {
-                ex.submit(_insert_demo, engine, str(d), tick_rate, chunk_size, force): d
-                for d in demos
-            }
+            futures = {ex.submit(_worker, db_url, *job): job[1] for job in jobs}
             for fut in as_completed(futures):
-                results.append(fut.result())
+                try:
+                    results.append(fut.result())
+                except Exception as e:
+                    results.append({"demo": futures[fut], "status": "error",
+                                    "rows": {}, "error": f"{type(e).__name__}: {e}"})
 
     # ── Resumo ───────────────────────────────────────────────────────────────
     ok      = [r for r in results if r["status"] == "ok"]
@@ -560,6 +486,8 @@ def run_pipeline(
             print(f"    • {r['demo']} → {r['error']}")
 
     print("="*60)
+    if errors:
+        sys.exit(1)
 
 
 # =============================================================================
@@ -583,6 +511,7 @@ Exemplos:
     ap.add_argument("--workers",    "-w", type=int, default=1,      help="Workers paralelos (só PostgreSQL)")
     ap.add_argument("--chunk-size", "-c", type=int, default=50_000, help="Linhas por batch INSERT")
     ap.add_argument("--force",      "-f", action="store_true",      help="Reprocessa demos já inseridas (apaga e re-insere)")
+    ap.add_argument("--skip-ticks", action="store_true",            help="Não grava player_ticks (rápido; sem heatmaps)")
     args = ap.parse_args()
 
     run_pipeline(
@@ -592,6 +521,7 @@ Exemplos:
         workers    = args.workers,
         chunk_size = args.chunk_size,
         force      = args.force,
+        with_ticks = not args.skip_ticks,
     )
 
 

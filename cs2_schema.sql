@@ -1,252 +1,181 @@
--- =============================================================================
--- CS2 FULL PIPELINE — Schema Completo
--- Compatível com PostgreSQL e SQLite
--- =============================================================================
--- Tabelas:
---   matches          → metadados de cada demo processada
---   players          → jogadores únicos (por steam_id)
---   match_players    → participação de jogador em partida
---   rounds           → resultado e contexto de cada round
---   kills            → eliminações com contexto tático
---   grenades         → trajetória e detonações de granadas
---   player_ticks     → posicionamento por tick (tabela mais pesada)
---   economy          → snapshot econômico por jogador por round
--- =============================================================================
+-- CS2 — referência do esquema (SQLite). Quem cria as tabelas é o cs2_pipeline.py;
+-- tests/test_pipeline.py falha se este arquivo divergir dele.
 
-
--- -----------------------------------------------------------------------------
--- 1. MATCHES
--- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS matches (
-    id              INTEGER     PRIMARY KEY AUTOINCREMENT,
-    demo_file       TEXT        NOT NULL UNIQUE,
-    map_name        TEXT,
-    server_name     TEXT,
-    network_proto   INTEGER,
-    processed_at    TEXT        DEFAULT (datetime('now')),
-    tick_count      INTEGER,
-    round_count     INTEGER,
-    duration_secs   REAL
+    id INTEGER NOT NULL,
+    demo_file TEXT NOT NULL,
+    map_name TEXT,
+    server_name TEXT,
+    processed_at TEXT,
+    tick_count INTEGER,
+    round_count INTEGER,
+    duration_secs FLOAT,
+    tick_rate INTEGER,
+    PRIMARY KEY (id),
+    UNIQUE (demo_file)
 );
 
--- -----------------------------------------------------------------------------
--- 2. PLAYERS
--- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS players (
-    steam_id        TEXT        PRIMARY KEY,
+    steam_id TEXT NOT NULL,
     last_known_name TEXT,
-    first_seen_at   TEXT        DEFAULT (datetime('now')),
-    last_seen_at    TEXT        DEFAULT (datetime('now'))
+    first_seen_at TEXT,
+    last_seen_at TEXT,
+    PRIMARY KEY (steam_id)
 );
 
--- -----------------------------------------------------------------------------
--- 3. MATCH_PLAYERS
--- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS match_players (
-    match_id        INTEGER     NOT NULL REFERENCES matches(id)  ON DELETE CASCADE,
-    steam_id        TEXT        NOT NULL REFERENCES players(steam_id),
-    team_label      TEXT,       -- lado inicial: 'T' ou 'CT'
-    team_name       TEXT,       -- nome real do time: ex. 'FaZe', 'FURIA'
-    PRIMARY KEY (match_id, steam_id)
+    match_id INTEGER NOT NULL,
+    steam_id TEXT NOT NULL,
+    team_label TEXT,
+    team_name TEXT,
+    PRIMARY KEY (match_id, steam_id),
+    FOREIGN KEY(match_id) REFERENCES matches (id) ON DELETE CASCADE,
+    FOREIGN KEY(steam_id) REFERENCES players (steam_id)
 );
 
--- -----------------------------------------------------------------------------
--- 4. ROUNDS — resultado e contexto de cada rodada
--- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS rounds (
-    id              INTEGER     PRIMARY KEY AUTOINCREMENT,
-    match_id        INTEGER     NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
-    round_num       INTEGER     NOT NULL,
-
-    -- Ticks de referência
-    tick_start      INTEGER,
-    tick_freeze_end INTEGER,    -- fim da fase de compra
-    tick_end        INTEGER,    -- round_officially_ended
-
-    -- Resultado
-    winner_team      TEXT,      -- lado vencedor: 'T' | 'CT'
-    winner_team_name TEXT,      -- nome real do time vencedor: ex. 'FaZe', 'FURIA'
-    win_reason       INTEGER,   -- código interno do CS2
-    win_reason_label TEXT,      -- 'ct_killed_all', 'bomb_defused', etc.
-
-    -- Contagem de rounds vencidos até aqui
-    t_score         INTEGER,
-    ct_score        INTEGER,
-
-    UNIQUE (match_id, round_num)
+    id INTEGER NOT NULL,
+    match_id INTEGER NOT NULL,
+    round_num INTEGER,
+    tick_start INTEGER,
+    tick_freeze_end INTEGER,
+    tick_round_end INTEGER,
+    tick_end INTEGER,
+    winner_team TEXT,
+    winner_team_name TEXT,
+    t_team_name TEXT,
+    ct_team_name TEXT,
+    win_reason INTEGER,
+    win_reason_label TEXT,
+    t_score INTEGER,
+    ct_score INTEGER,
+    PRIMARY KEY (id),
+    UNIQUE (match_id, round_num),
+    FOREIGN KEY(match_id) REFERENCES matches (id) ON DELETE CASCADE
 );
 
--- -----------------------------------------------------------------------------
--- 5. KILLS — cada eliminação com contexto tático completo
--- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS kills (
-    id                  INTEGER     PRIMARY KEY AUTOINCREMENT,
-    match_id            INTEGER     NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
-    round_id            INTEGER     REFERENCES rounds(id),
-    tick                INTEGER     NOT NULL,
-    round_num           INTEGER,
-
-    -- Atacante
-    attacker_steam_id   TEXT,
-    attacker_name       TEXT,
-    attacker_team       TEXT,
-    attacker_x          REAL,
-    attacker_y          REAL,
-    attacker_z          REAL,
-
-    -- Vítima
-    victim_steam_id     TEXT,
-    victim_name         TEXT,
-    victim_team         TEXT,
-    victim_x            REAL,
-    victim_y            REAL,
-    victim_z            REAL,
-    victim_hp_before    INTEGER,    -- HP antes de morrer (nem sempre disponível)
-
-    -- Assistente
-    assister_steam_id   TEXT,
-    assister_name       TEXT,
-
-    -- Mecânica da morte
-    weapon              TEXT,
-    headshot            INTEGER,    -- 0/1
-    penetrated          INTEGER,    -- 0/1 (wallbang)
-    noscope             INTEGER,    -- 0/1
-    thrusmoke           INTEGER,    -- 0/1 (smoke kill)
-    distance            REAL,       -- distância 3D entre atacante e vítima
-
-    -- Contexto
-    is_trade_kill       INTEGER,    -- 0/1 calculado em pós-processamento
-    bomb_planted        INTEGER     -- 0/1: bomba estava plantada no momento?
+    id INTEGER NOT NULL,
+    match_id INTEGER NOT NULL,
+    round_id INTEGER,
+    tick INTEGER,
+    round_num INTEGER,
+    attacker_steam_id TEXT,
+    attacker_name TEXT,
+    attacker_team TEXT,
+    attacker_x FLOAT,
+    attacker_y FLOAT,
+    attacker_z FLOAT,
+    victim_steam_id TEXT,
+    victim_name TEXT,
+    victim_team TEXT,
+    victim_x FLOAT,
+    victim_y FLOAT,
+    victim_z FLOAT,
+    assister_steam_id TEXT,
+    assister_name TEXT,
+    weapon TEXT,
+    headshot INTEGER,
+    penetrated INTEGER,
+    noscope INTEGER,
+    thrusmoke INTEGER,
+    distance FLOAT,
+    bomb_planted INTEGER,
+    PRIMARY KEY (id),
+    FOREIGN KEY(match_id) REFERENCES matches (id) ON DELETE CASCADE,
+    FOREIGN KEY(round_id) REFERENCES rounds (id)
 );
 
--- -----------------------------------------------------------------------------
--- 6. GRENADES — trajetória e detonação de cada granada
--- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS grenades (
-    id              INTEGER     PRIMARY KEY AUTOINCREMENT,
-    match_id        INTEGER     NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
-    round_id        INTEGER     REFERENCES rounds(id),
-    tick            INTEGER     NOT NULL,
-    round_num       INTEGER,
-
-    -- Quem lançou
-    thrower_steam_id    TEXT,
-    thrower_name        TEXT,
-    thrower_team        TEXT,
-
-    -- Tipo e posição de detonação
-    grenade_type        TEXT,   -- 'Flashbang', 'HEGrenade', 'SmokeGrenade',
-                                --  'Molotov', 'Decoy', 'Inferno'
-    det_x               REAL,   -- posição X de detonação
-    det_y               REAL,
-    det_z               REAL,
-
-    -- Para smokes e incendiários: duração / área
-    duration_ticks      INTEGER,    -- quantos ticks ficou ativo
-    -- Para flashes: quantos jogadores afetados (calculado em pós)
-    players_flashed     INTEGER
+    id INTEGER NOT NULL,
+    match_id INTEGER NOT NULL,
+    round_id INTEGER,
+    tick INTEGER,
+    round_num INTEGER,
+    thrower_steam_id TEXT,
+    thrower_name TEXT,
+    thrower_team TEXT,
+    grenade_type TEXT,
+    det_x FLOAT,
+    det_y FLOAT,
+    det_z FLOAT,
+    duration_ticks INTEGER,
+    players_flashed INTEGER,
+    PRIMARY KEY (id),
+    FOREIGN KEY(match_id) REFERENCES matches (id) ON DELETE CASCADE,
+    FOREIGN KEY(round_id) REFERENCES rounds (id)
 );
 
--- -----------------------------------------------------------------------------
--- 7. PLAYER_TICKS — posicionamento e estado por tick (tabela mais pesada)
--- -----------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS player_ticks (
-    id              INTEGER     PRIMARY KEY AUTOINCREMENT,
-    match_id        INTEGER     NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
-    round_id        INTEGER     REFERENCES rounds(id),
-    steam_id        TEXT        NOT NULL,
-    tick            INTEGER     NOT NULL,
-    round_num       SMALLINT,
-
-    -- Posição 3D
-    pos_x           REAL,
-    pos_y           REAL,
-    pos_z           REAL,
-
-    -- Câmera
-    view_yaw        REAL,
-    view_pitch      REAL,
-
-    -- Estado vital
-    hp              INTEGER,
-    armor           INTEGER,
-    alive           INTEGER,    -- 0/1
-    team            INTEGER,    -- 2=T, 3=CT
-    team_label      TEXT,
-
-    -- Equipamento
-    weapon          TEXT,
-    helmet          INTEGER,
-    defuser         INTEGER,
-
-    -- Movimento
-    vel_x           REAL,
-    vel_y           REAL,
-    vel_z           REAL,
-    speed           REAL,
-    crouching       INTEGER,
-    in_crouch       INTEGER,
-
-    -- Situação tática
-    scoped          INTEGER,
-    spotted         INTEGER,
-    flash_duration  REAL,
-
-    -- Economia (snapshot do tick)
-    money           INTEGER
-);
-
--- -----------------------------------------------------------------------------
--- 8. ECONOMY — snapshot econômico por jogador por round
--- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS economy (
-    id                      INTEGER PRIMARY KEY AUTOINCREMENT,
-    match_id                INTEGER NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
-    round_id                INTEGER REFERENCES rounds(id),
-    steam_id                TEXT    NOT NULL,
-    round_num               INTEGER NOT NULL,
-    team_label              TEXT,
-
-    -- Dinheiro
-    money_start             INTEGER,    -- dinheiro no início do round
-    money_spent             INTEGER,    -- calculado: start - equip_value
-    equip_value             INTEGER,    -- valor do equipamento comprado
-
-    -- Tipo de compra
-    buy_type                TEXT,       -- 'full_buy', 'eco', 'force_buy', 'half_buy'
-
-    -- Equipamentos relevantes
-    has_rifle               INTEGER,    -- 0/1 (AK/M4/AWP...)
-    has_awp                 INTEGER,
-    has_armor               INTEGER,
-    has_helmet              INTEGER,
-    has_defuser             INTEGER,    -- só CT
-
-    UNIQUE (match_id, steam_id, round_num)
+    id INTEGER NOT NULL,
+    match_id INTEGER NOT NULL,
+    round_id INTEGER,
+    steam_id TEXT,
+    round_num INTEGER,
+    team_label TEXT,
+    money_start INTEGER,
+    equip_start INTEGER,
+    equip_value INTEGER,
+    money_spent INTEGER,
+    buy_type TEXT,
+    has_rifle INTEGER,
+    has_awp INTEGER,
+    has_armor INTEGER,
+    has_helmet INTEGER,
+    has_defuser INTEGER,
+    PRIMARY KEY (id),
+    UNIQUE (match_id, steam_id, round_num),
+    FOREIGN KEY(match_id) REFERENCES matches (id) ON DELETE CASCADE,
+    FOREIGN KEY(round_id) REFERENCES rounds (id)
 );
 
--- =============================================================================
--- ÍNDICES
--- =============================================================================
+CREATE TABLE IF NOT EXISTS player_ticks (
+    id INTEGER NOT NULL,
+    match_id INTEGER NOT NULL,
+    round_id INTEGER,
+    steam_id TEXT,
+    tick INTEGER,
+    round_num SMALLINT,
+    pos_x FLOAT,
+    pos_y FLOAT,
+    pos_z FLOAT,
+    view_yaw FLOAT,
+    view_pitch FLOAT,
+    hp INTEGER,
+    armor INTEGER,
+    alive INTEGER,
+    team INTEGER,
+    team_label TEXT,
+    weapon TEXT,
+    helmet INTEGER,
+    defuser INTEGER,
+    vel_x FLOAT,
+    vel_y FLOAT,
+    vel_z FLOAT,
+    speed FLOAT,
+    crouching INTEGER,
+    in_crouch INTEGER,
+    scoped INTEGER,
+    spotted INTEGER,
+    flash_duration FLOAT,
+    money INTEGER,
+    PRIMARY KEY (id),
+    FOREIGN KEY(match_id) REFERENCES matches (id) ON DELETE CASCADE,
+    FOREIGN KEY(round_id) REFERENCES rounds (id)
+);
 
-CREATE INDEX IF NOT EXISTS idx_kills_match      ON kills        (match_id);
-CREATE INDEX IF NOT EXISTS idx_kills_round      ON kills        (match_id, round_num);
-CREATE INDEX IF NOT EXISTS idx_kills_attacker   ON kills        (attacker_steam_id);
-CREATE INDEX IF NOT EXISTS idx_kills_victim     ON kills        (victim_steam_id);
-
-CREATE INDEX IF NOT EXISTS idx_grenades_match   ON grenades     (match_id, round_num);
-CREATE INDEX IF NOT EXISTS idx_grenades_type    ON grenades     (match_id, grenade_type);
-CREATE INDEX IF NOT EXISTS idx_grenades_thrower ON grenades     (thrower_steam_id);
-
-CREATE INDEX IF NOT EXISTS idx_ticks_match      ON player_ticks (match_id, steam_id);
-CREATE INDEX IF NOT EXISTS idx_ticks_round      ON player_ticks (match_id, round_num);
-CREATE INDEX IF NOT EXISTS idx_ticks_tick       ON player_ticks (match_id, tick);
-
-CREATE INDEX IF NOT EXISTS idx_econ_match       ON economy      (match_id, round_num);
-CREATE INDEX IF NOT EXISTS idx_econ_player      ON economy      (steam_id);
-
-CREATE INDEX IF NOT EXISTS idx_rounds_match     ON rounds       (match_id);
+CREATE INDEX IF NOT EXISTS idx_kills_match       ON kills         (match_id);
+CREATE INDEX IF NOT EXISTS idx_kills_round       ON kills         (match_id, round_num);
+CREATE INDEX IF NOT EXISTS idx_kills_attacker    ON kills         (attacker_steam_id);
+CREATE INDEX IF NOT EXISTS idx_kills_victim      ON kills         (victim_steam_id);
+CREATE INDEX IF NOT EXISTS idx_grenades_match    ON grenades      (match_id, round_num);
+CREATE INDEX IF NOT EXISTS idx_grenades_type     ON grenades      (match_id, grenade_type);
+CREATE INDEX IF NOT EXISTS idx_ticks_match       ON player_ticks  (match_id, steam_id);
+CREATE INDEX IF NOT EXISTS idx_ticks_round       ON player_ticks  (match_id, round_num);
+CREATE INDEX IF NOT EXISTS idx_ticks_tick        ON player_ticks  (match_id, tick);
+CREATE INDEX IF NOT EXISTS idx_econ_match        ON economy       (match_id, round_num);
+CREATE INDEX IF NOT EXISTS idx_econ_player       ON economy       (steam_id);
+CREATE INDEX IF NOT EXISTS idx_rounds_match      ON rounds        (match_id);
 
 -- =============================================================================
 -- VIEWS ANALÍTICAS

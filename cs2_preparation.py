@@ -32,6 +32,9 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+from cs2_common import (after_freeze, fill_kill_teams, is_enemy_kill, live_only, mark_trades,
+                        sample_ticks)
+
 log = logging.getLogger("cs2_prep")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s",
                     datefmt="%H:%M:%S")
@@ -41,7 +44,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(me
 # =============================================================================
 
 def load_raw(db_path: str) -> dict:
-    """Carrega tabelas do banco em DataFrames. player_ticks é excluído — use _ticks_sample() para amostras."""
+    """Carrega tabelas do banco em DataFrames. player_ticks é excluído — use sample_ticks() para amostras."""
     db_path = str(db_path)
     log.info(f"📂 Carregando dados de: {db_path}")
     con = sqlite3.connect(db_path)
@@ -57,46 +60,12 @@ def load_raw(db_path: str) -> dict:
 
     data = {}
     for name, query in tables.items():
-        try:
-            df = pd.read_sql(query, con)
-            log.info(f"  ✅ {name:<12} {len(df):>10,} linhas | {len(df.columns)} colunas")
-            data[name] = df
-        except Exception as e:
-            log.warning(f"  ⚠ {name}: {e}")
-            data[name] = pd.DataFrame()
+        df = pd.read_sql(query, con)
+        log.info(f"  ✅ {name:<12} {len(df):>10,} linhas | {len(df.columns)} colunas")
+        data[name] = df
 
     con.close()
     return data
-
-
-def _ticks_sample(db_path: str, cols: list, match_id: int = None, n: int = 500_000) -> pd.DataFrame:
-    """Sample ~n alive rows from player_ticks via rowid-modulo — no full-table sort."""
-    filt = f" AND match_id = {match_id}" if match_id else ""
-    col_str = ", ".join(cols)
-    con = sqlite3.connect(db_path)
-    try:
-        total = con.execute(
-            f"SELECT COUNT(*) FROM player_ticks WHERE 1=1{filt}"
-        ).fetchone()[0]
-        if total == 0:
-            return pd.DataFrame(columns=cols)
-        if total <= n:
-            df = pd.read_sql(
-                f"SELECT {col_str} FROM player_ticks WHERE alive = 1{filt}", con
-            )
-        else:
-            step = max(1, total // n)
-            df = pd.read_sql(
-                f"SELECT {col_str} FROM player_ticks"
-                f" WHERE rowid % {step} = 0 AND alive = 1{filt}"
-                f" LIMIT {n}",
-                con,
-            )
-    except Exception:
-        df = pd.DataFrame()
-    finally:
-        con.close()
-    return df
 
 
 # =============================================================================
@@ -122,8 +91,8 @@ def clean_kills(df: pd.DataFrame) -> pd.DataFrame:
     # Remove duplicatas exatas
     df = df.drop_duplicates(subset=["match_id", "tick", "victim_steam_id"])
 
-    # Remove kills sem vítima identificada
-    df = df[df["victim_steam_id"].notna()]
+    # Remove kills sem vítima identificada e fora de rounds válidos (warmup, faca)
+    df = df[df["victim_steam_id"].notna() & (df["round_num"] > 0)].copy()
 
     # Garante tipos corretos
     for col in ["headshot", "penetrated", "noscope", "thrusmoke"]:
@@ -149,7 +118,7 @@ def clean_grenades(df: pd.DataFrame) -> pd.DataFrame:
     original = len(df)
 
     df = df.drop_duplicates(subset=["match_id", "tick", "thrower_steam_id", "grenade_type"])
-    df = df[df["grenade_type"].notna()]
+    df = df[df["grenade_type"].notna() & (df["round_num"] > 0)].copy()
 
     # Normaliza nome do tipo
     type_map = {
@@ -242,7 +211,8 @@ def feature_kdr(kills: pd.DataFrame) -> pd.DataFrame:
     if kills.empty:
         return pd.DataFrame()
 
-    k = kills.groupby(["match_id", "attacker_steam_id"]).agg(
+    # Suicídio, queda/C4 e fogo amigo contam como morte, não como kill
+    k = kills[is_enemy_kill(kills)].groupby(["match_id", "attacker_steam_id"]).agg(
         kills        = ("tick", "count"),
         headshots    = ("headshot", "sum"),
         wallbangs    = ("penetrated", "sum"),
@@ -256,7 +226,10 @@ def feature_kdr(kills: pd.DataFrame) -> pd.DataFrame:
         deaths = ("tick", "count")
     ).reset_index().rename(columns={"victim_steam_id": "steam_id"})
 
-    df = k.merge(d, on=["match_id", "steam_id"], how="outer").fillna(0)
+    df = k.merge(d, on=["match_id", "steam_id"], how="outer")
+    # Sem kills, a distância média é desconhecida (NaN), não zero
+    counts = list(df.columns.difference(["match_id", "steam_id", "avg_distance"]))
+    df[counts] = df[counts].fillna(0)
     df["kills"]  = df["kills"].astype(int)
     df["deaths"] = df["deaths"].astype(int)
 
@@ -273,7 +246,7 @@ def feature_kdr(kills: pd.DataFrame) -> pd.DataFrame:
 def feature_grenade_success(grenades: pd.DataFrame, kills: pd.DataFrame) -> pd.DataFrame:
     """
     Taxa de sucesso de granadas por tipo.
-    Métrica: proporção de granadas que precederam uma kill no mesmo round (janela 5s / 320 ticks).
+    Métrica: proporção de granadas que precederam uma kill do time do arremessador no round (janela 5s / 320 ticks).
     Usa merge vetorizado em vez de iterrows.
     """
     if grenades.empty:
@@ -285,8 +258,9 @@ def feature_grenade_success(grenades: pd.DataFrame, kills: pd.DataFrame) -> pd.D
     g["_tick_end"] = g["tick"] + WINDOW
 
     if not kills.empty:
-        k = kills[["match_id", "round_num", "tick"]].rename(columns={"tick": "_kill_tick"})
-        m = g.merge(k, on=["match_id", "round_num"], how="left")
+        k = kills.loc[is_enemy_kill(kills), ["match_id", "round_num", "tick", "attacker_team"]]
+        k = k.rename(columns={"tick": "_kill_tick", "attacker_team": "thrower_team"})
+        m = g.merge(k, on=["match_id", "round_num", "thrower_team"], how="left")
         m["_eff"] = (
             (m["_kill_tick"] >= m["tick"]) & (m["_kill_tick"] <= m["_tick_end"])
         ).astype(int)
@@ -364,6 +338,10 @@ def feature_round_sequences(kills: pd.DataFrame, rounds: pd.DataFrame) -> pd.Dat
     if kills.empty or rounds.empty:
         return pd.DataFrame()
 
+    # Só até a decisão do round: explosão da C4 e exit kills criariam clutches falsos
+    kills = live_only(kills, rounds)
+    enemy = kills[is_enemy_kill(kills)]
+
     rows = []
     for _, r in rounds.iterrows():
         match_id  = r["match_id"]
@@ -373,16 +351,20 @@ def feature_round_sequences(kills: pd.DataFrame, rounds: pd.DataFrame) -> pd.Dat
             (kills["match_id"]  == match_id) &
             (kills["round_num"] == round_num)
         ].sort_values("tick")
+        ek = enemy[
+            (enemy["match_id"]  == match_id) &
+            (enemy["round_num"] == round_num)
+        ].sort_values("tick")
 
         # Opening kill
         opening_team = None
-        if not rk.empty:
-            opening_team = rk.iloc[0].get("attacker_team")
+        if not ek.empty:
+            opening_team = ek.iloc[0]["attacker_team"]
 
         # Multi-kill máximo por jogador
         multi_kill_max = 0
-        if not rk.empty:
-            ks_per_player = rk.groupby("attacker_steam_id").size()
+        if not ek.empty:
+            ks_per_player = ek.groupby("attacker_steam_id").size()
             multi_kill_max = int(ks_per_player.max()) if not ks_per_player.empty else 0
 
         # Clutch: lone player (1vN, N≥2) who wins the round.
@@ -406,10 +388,10 @@ def feature_round_sequences(kills: pd.DataFrame, rounds: pd.DataFrame) -> pd.Dat
                     clutch_vs = t_alive
                     break
 
-        # Duração do round
+        # Duração do round: do fim do freeze time até a decisão
         duration = None
-        ts = r.get("tick_start")
-        te = r.get("tick_end")
+        ts = r.get("tick_freeze_end")
+        te = r.get("tick_round_end")
         if pd.notna(ts) and pd.notna(te):
             duration = int(te) - int(ts)
 
@@ -429,29 +411,6 @@ def feature_round_sequences(kills: pd.DataFrame, rounds: pd.DataFrame) -> pd.Dat
 
     df = pd.DataFrame(rows)
     log.info(f"  ✅ feature_round_sequences: {len(df)} linhas")
-    return df
-
-
-def _compute_trade_kills(kills: pd.DataFrame, trade_window: int = 320) -> pd.DataFrame:
-    """
-    Adiciona is_trade_kill: 1 quando a kill ocorre dentro de `trade_window` ticks
-    após qualquer outra morte no mesmo (match, round). Usa numpy por grupo — sem iterrows.
-    """
-    if kills.empty or "tick" not in kills.columns or "round_num" not in kills.columns:
-        kills["is_trade_kill"] = 0
-        return kills
-
-    df = kills.sort_values(["match_id", "round_num", "tick"]).reset_index(drop=True)
-    is_trade = np.zeros(len(df), dtype=np.int8)
-
-    for _, grp in df.groupby(["match_id", "round_num"], sort=False):
-        ticks = grp["tick"].values
-        idx   = grp.index.values
-        for i in range(1, len(ticks)):
-            if np.any(ticks[i] - ticks[:i] <= trade_window):
-                is_trade[idx[i]] = 1
-
-    df["is_trade_kill"] = is_trade
     return df
 
 
@@ -479,7 +438,8 @@ def feature_kast(kills: pd.DataFrame, rounds: pd.DataFrame) -> pd.DataFrame:
 
     key = ["match_id", "round_num", "steam_id"]
 
-    K = (kills.groupby(["match_id", "round_num", "attacker_steam_id"]).size()
+    K = (kills[is_enemy_kill(kills)]
+              .groupby(["match_id", "round_num", "attacker_steam_id"]).size()
               .gt(0).astype(int).reset_index(name="K")
               .rename(columns={"attacker_steam_id": "steam_id"}))
 
@@ -495,8 +455,8 @@ def feature_kast(kills: pd.DataFrame, rounds: pd.DataFrame) -> pd.DataFrame:
                   .rename(columns={"assister_steam_id": "steam_id"}))
 
     T = pd.DataFrame(columns=key + ["T"])
-    if "is_trade_kill" in kills.columns:
-        T = (kills[kills["is_trade_kill"] == 1]
+    if "was_traded" in kills.columns:
+        T = (kills[kills["was_traded"] == 1]
                   .groupby(["match_id", "round_num", "victim_steam_id"]).size()
                   .gt(0).astype(int).reset_index(name="T")
                   .rename(columns={"victim_steam_id": "steam_id"}))
@@ -531,7 +491,8 @@ def feature_kast(kills: pd.DataFrame, rounds: pd.DataFrame) -> pd.DataFrame:
     return result
 
 
-def feature_positioning_zones(ticks: pd.DataFrame, n_zones: int = 10) -> pd.DataFrame:
+def feature_positioning_zones(ticks: pd.DataFrame, matches: pd.DataFrame,
+                              n_zones: int = 10) -> pd.DataFrame:
     """
     Divide o mapa em zonas por quantil (grid adaptativo) e calcula
     frequência de ocupação por time, zona e round.
@@ -542,12 +503,14 @@ def feature_positioning_zones(ticks: pd.DataFrame, n_zones: int = 10) -> pd.Data
 
     df = ticks.dropna(subset=["pos_x", "pos_y"]).copy()
 
-    # Cria zonas por quantil (grid adaptativo ao mapa)
-    df["zone_x"] = pd.qcut(df["pos_x"], q=n_zones, labels=False, duplicates="drop")
-    df["zone_y"] = pd.qcut(df["pos_y"], q=n_zones, labels=False, duplicates="drop")
+    # Quantis DENTRO de cada mapa: coordenadas não são comparáveis entre mapas
+    df = df.merge(matches[["id", "map_name"]].rename(columns={"id": "match_id"}), on="match_id")
+    for ax in ("x", "y"):
+        df[f"zone_{ax}"] = df.groupby("map_name")[f"pos_{ax}"].transform(
+            lambda s: pd.qcut(s, q=n_zones, labels=False, duplicates="drop"))
     df["zone"]   = df["zone_x"].astype(str) + "_" + df["zone_y"].astype(str)
 
-    zone_stats = df.groupby(["match_id", "team_label", "zone"]).agg(
+    zone_stats = df.groupby(["match_id", "map_name", "team_label", "zone"]).agg(
         tick_count   = ("tick", "count"),
         avg_hp       = ("hp",   "mean"),
         alive_ticks  = ("alive","sum"),
@@ -561,33 +524,6 @@ def feature_positioning_zones(ticks: pd.DataFrame, n_zones: int = 10) -> pd.Data
     return zone_stats
 
 
-def _enrich_kills_teams(kills: pd.DataFrame, economy: pd.DataFrame) -> pd.DataFrame:
-    """
-    Fills attacker_team and victim_team from the economy table when the kills
-    table has them NULL (the extractor does not write those columns).
-    """
-    if kills.empty or economy.empty:
-        return kills
-
-    team_map = (economy[economy["team_label"].isin(["T", "CT"])]
-                [["match_id", "round_num", "steam_id", "team_label"]]
-                .drop_duplicates(subset=["match_id", "round_num", "steam_id"]))
-
-    kills = kills.merge(
-        team_map.rename(columns={"steam_id": "attacker_steam_id", "team_label": "_at"}),
-        on=["match_id", "round_num", "attacker_steam_id"], how="left",
-    )
-    kills["attacker_team"] = kills["attacker_team"].fillna(kills.pop("_at"))
-
-    kills = kills.merge(
-        team_map.rename(columns={"steam_id": "victim_steam_id", "team_label": "_vt"}),
-        on=["match_id", "round_num", "victim_steam_id"], how="left",
-    )
-    kills["victim_team"] = kills["victim_team"].fillna(kills.pop("_vt"))
-
-    return kills
-
-
 def build_features(data: dict, db_path: str = None) -> dict:
     """Constrói todas as features derivadas e retorna dict com DataFrames."""
     log.info("⚙️  Construindo features derivadas...")
@@ -597,16 +533,16 @@ def build_features(data: dict, db_path: str = None) -> dict:
     economy  = data.get("economy",  pd.DataFrame())
     rounds   = data.get("rounds",   pd.DataFrame())
 
-    kills = _compute_trade_kills(kills)
-    kills = _enrich_kills_teams(kills, economy)
+    kills = mark_trades(fill_kill_teams(kills, economy))
 
     # Sample ticks from DB for positioning zones — never load the full table
     ticks = pd.DataFrame()
     if db_path:
         log.info("  🔀 Amostrando player_ticks para zonas de posicionamento...")
-        ticks = _ticks_sample(
+        ticks = sample_ticks(
             db_path,
             cols=["match_id", "steam_id", "team_label", "tick", "round_num", "pos_x", "pos_y", "hp", "alive"],
+            where=after_freeze("player_ticks"),
         )
         ticks = clean_ticks(ticks)
 
@@ -617,7 +553,7 @@ def build_features(data: dict, db_path: str = None) -> dict:
         "feat_economy_adv":   feature_economy_advantage(economy),
         "feat_round_seq":     feature_round_sequences(kills, rounds),
         "feat_kast":          feature_kast(kills, rounds),
-        "feat_zones":         feature_positioning_zones(ticks),
+        "feat_zones":         feature_positioning_zones(ticks, data["matches"]),
     }
 
     # Dataset mestre por jogador/partida (join das features principais)

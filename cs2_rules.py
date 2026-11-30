@@ -18,11 +18,16 @@ Leitura das métricas (Agrawal & Srikant, 1994):
   lift      → confiança / P(consequente); > 1 indica associação positiva
 
 Controle de falsos positivos: com centenas de regras testadas, algumas terão
-lift alto por acaso. Cada regra recebe um teste exato de Fisher (unilateral)
-e o p-valor é corrigido por Benjamini-Hochberg (coluna p_ajustado).
-Ressalva: as duas cestas de um mesmo round não são independentes
-(o que é vitória para um lado é derrota para o outro); use --lado T ou
---lado CT para análises em que essa dependência importe.
+lift alto por acaso. Cada regra recebe um teste exato de Fisher (unilateral) e
+o p-valor é corrigido por Benjamini-Hochberg (p_ajustado) sobre TODOS os
+candidatos frequentes, antes dos filtros de confiança, lift e poda: corrigir só
+as regras sobreviventes subestima o p-valor.
+
+Dependência: Fisher supõe cestas independentes, o que não vale para rounds da
+mesma série nem para as cestas T e CT do mesmo round. Cada regra traz também o
+IC 95% do lift por bootstrap de SÉRIES (lift_ic_inf/lift_ic_sup); `robusta`
+exige p_ajustado < 0,05 e lift_ic_inf > 1. O IC é calculado só para as regras
+selecionadas: é descritivo e não corrige a seleção.
 
 Saídas (pasta --output):
   transacoes_itens.csv     itens de cada cesta (auditoria da discretização)
@@ -47,7 +52,7 @@ import numpy as np
 import pandas as pd
 from mlxtend.frequent_patterns import apriori, association_rules, fpgrowth
 from mlxtend.preprocessing import TransactionEncoder
-from scipy.stats import fisher_exact
+from scipy.stats import hypergeom
 
 from cs2_model_data import build_round_dataset, build_side_dataset
 
@@ -123,7 +128,7 @@ def side_to_items(r: pd.Series, econ_gap: float) -> list:
 
 def mine_rules(transactions: list, algorithm: str, min_support: float,
                min_confidence: float, min_lift: float, max_len: int,
-               min_improvement: float = 0.02) -> pd.DataFrame:
+               min_improvement: float = 0.02, groups=None, n_boot: int = 1000) -> pd.DataFrame:
     te = TransactionEncoder()
     basket = pd.DataFrame(te.fit(transactions).transform(transactions), columns=te.columns_)
     finder = apriori if algorithm == "apriori" else fpgrowth
@@ -143,12 +148,14 @@ def mine_rules(transactions: list, algorithm: str, min_support: float,
         return rules
 
     rules = _prune_redundant(rules, min_improvement)
-    rules = _fisher_bh(rules, basket)
+    rules = _fisher_bh(rules, basket, freq, max_len)
+    rules = _cluster_ci(rules, basket, groups, n_boot)
     rules["n_cestas"] = (rules["support"] * len(basket)).round().astype(int)
     rules["antecedente"] = rules["antecedents"].apply(lambda s: " & ".join(sorted(s)))
     rules["consequente"] = rules["consequents"].apply(lambda s: next(iter(s)))
     cols = ["antecedente", "consequente", "n_cestas", "support", "confidence", "lift",
-            "leverage", "conviction", "p_valor", "p_ajustado", "n_itens"]
+            "leverage", "conviction", "p_valor", "p_ajustado", "lift_ic_inf",
+            "lift_ic_sup", "robusta", "n_itens"]
     out = rules[cols].rename(columns={"support": "suporte", "confidence": "confianca",
                                       "leverage": "alavancagem", "conviction": "conviccao"})
     return out.sort_values(["consequente", "lift"], ascending=[True, False]).reset_index(drop=True)
@@ -175,16 +182,56 @@ def _prune_redundant(rules: pd.DataFrame, min_improvement: float) -> pd.DataFram
     return pd.DataFrame(kept)
 
 
-def _fisher_bh(rules: pd.DataFrame, basket: pd.DataFrame) -> pd.DataFrame:
-    pvals = []
-    for _, r in rules.iterrows():
-        a = basket[list(r["antecedents"])].all(axis=1).values
-        y = basket[next(iter(r["consequents"]))].values
-        table = [[np.sum(a & y), np.sum(a & ~y)], [np.sum(~a & y), np.sum(~a & ~y)]]
-        pvals.append(fisher_exact(table, alternative="greater")[1])
+def _fisher_bh(rules: pd.DataFrame, basket: pd.DataFrame, freq: pd.DataFrame,
+               max_len: int) -> pd.DataFrame:
+    """Fisher + BH sobre a família inteira: todo antecedente frequente × cada resultado."""
+    ants = [a for a in map(frozenset, freq["itemsets"])
+            if not a & OUTCOME_ITEMS and len(a) < max_len
+            and not all(i.startswith("lado=") for i in a)]
+    col = {c: basket[c].to_numpy() for c in basket.columns}
+    masks = [np.logical_and.reduce([col[i] for i in a]) for a in ants]
+    keys, pvals = [], []
+    for y in sorted(OUTCOME_ITEMS & set(col)):
+        for a, m in zip(ants, masks):
+            keys.append((a, y))
+            # P(X >= observado): idêntico ao Fisher exato unilateral
+            pvals.append(hypergeom.sf((m & col[y]).sum() - 1, len(basket), col[y].sum(), m.sum()))
+    raw = dict(zip(keys, pvals))
+    adj = dict(zip(keys, _benjamini_hochberg(np.array(pvals))))
+    log.info(f"  {len(keys):,} hipóteses na correção de Benjamini-Hochberg")
     rules = rules.copy()
-    rules["p_valor"] = pvals
-    rules["p_ajustado"] = _benjamini_hochberg(np.array(pvals))
+    own = [(frozenset(a), next(iter(c)))
+           for a, c in zip(rules["antecedents"], rules["consequents"])]
+    rules["p_valor"] = [raw[k] for k in own]
+    rules["p_ajustado"] = [adj[k] for k in own]
+    return rules
+
+
+def _cluster_ci(rules: pd.DataFrame, basket: pd.DataFrame, groups, n_boot: int) -> pd.DataFrame:
+    """IC 95% do lift reamostrando séries inteiras (preserva a dependência interna)."""
+    rules = rules.copy()
+    if groups is None or len(set(groups)) < 2 or n_boot <= 0:
+        rules["lift_ic_inf"] = rules["lift_ic_sup"] = np.nan
+        rules["robusta"] = False
+        return rules
+    code, uniq = pd.factorize(np.asarray(groups))
+    k = len(uniq)
+    weights = np.random.default_rng(42).multinomial(k, np.full(k, 1 / k), size=n_boot)
+
+    def total(mask):
+        return weights @ np.bincount(code, weights=mask.astype(float), minlength=k)
+
+    n = total(np.ones(len(basket)))
+    lo, hi = [], []
+    for a_items, cons in zip(rules["antecedents"], rules["consequents"]):
+        a = basket[list(a_items)].all(axis=1).to_numpy()
+        y = basket[next(iter(cons))].to_numpy()
+        with np.errstate(divide="ignore", invalid="ignore"):
+            lift = total(a & y) * n / (total(a) * total(y))
+        lo.append(np.nanpercentile(lift, 2.5))
+        hi.append(np.nanpercentile(lift, 97.5))
+    rules["lift_ic_inf"], rules["lift_ic_sup"] = lo, hi
+    rules["robusta"] = (rules["p_ajustado"] < 0.05) & (rules["lift_ic_inf"] > 1)
     return rules
 
 
@@ -203,7 +250,7 @@ def _benjamini_hochberg(p: np.ndarray) -> np.ndarray:
 # =============================================================================
 
 def plot_top(rules: pd.DataFrame, out: Path, top: int = 12):
-    r = rules[(rules["consequente"] == "resultado=vitoria") & (rules["p_ajustado"] < 0.05)]
+    r = rules[(rules["consequente"] == "resultado=vitoria") & rules["robusta"]]
     if r.empty:
         log.warning("  Nenhuma regra de vitória significativa para plotar")
         return
@@ -216,7 +263,7 @@ def plot_top(rules: pd.DataFrame, out: Path, top: int = 12):
     ax.set_yticks(range(len(r)))
     ax.set_yticklabels(labels, fontsize=8)
     ax.axvline(1, color="#666", lw=1, ls="--")
-    ax.set_xlabel("Lift (regras → resultado=vitoria, p ajustado < 0,05)")
+    ax.set_xlabel("Lift (regras → resultado=vitoria, p ajustado < 0,05 e IC por série > 1)")
     ax.set_xlim(0.9, r["lift"].max() * 1.25)
     ax.spines[["top", "right"]].set_visible(False)
     fig.tight_layout()
@@ -246,6 +293,8 @@ def main():
                     help="Ganho mínimo de confiança sobre regras mais simples")
     ap.add_argument("--econ-gap", type=float, default=5000,
                     help="Diferença de equipamento ($) para considerar vantagem/desvantagem")
+    ap.add_argument("--n-boot", type=int, default=1000,
+                    help="Reamostragens de séries para o IC do lift (0 desliga)")
     args = ap.parse_args()
 
     if not args.db and not args.csv:
@@ -267,7 +316,8 @@ def main():
 
     rules = mine_rules(transactions, args.algoritmo, args.min_support,
                        args.min_confidence, args.min_lift, args.max_len,
-                       args.min_improvement)
+                       args.min_improvement, groups=sides["series"].to_numpy(),
+                       n_boot=args.n_boot)
     if rules.empty:
         log.warning("Nenhuma regra encontrada — tente reduzir --min-support ou --min-lift")
         return
@@ -279,10 +329,11 @@ def main():
 
     sig = rules[rules["p_ajustado"] < 0.05]
     print("\n" + "=" * 70)
-    print(f"{len(rules)} regras não redundantes | {len(sig)} com p ajustado < 0,05")
+    print(f"{len(rules)} regras não redundantes | {len(sig)} com p ajustado < 0,05 | "
+          f"{int(rules.robusta.sum())} robustas (IC por série > 1)")
     print("=" * 70)
     pd.set_option("display.width", 160, "display.max_colwidth", 90)
-    show = ["antecedente", "n_cestas", "confianca", "lift", "p_ajustado"]
+    show = ["antecedente", "n_cestas", "confianca", "lift", "lift_ic_inf", "p_ajustado"]
     for cons in ["resultado=vitoria", "resultado=derrota"]:
         print(f"\nTop 8 → {cons}")
         print(sig[sig["consequente"] == cons].nlargest(8, "lift")[show].round(3).to_string(index=False))
