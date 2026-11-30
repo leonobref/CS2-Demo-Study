@@ -20,8 +20,8 @@ map-data.json) e amostram player_ticks por índice de snapshot — ver
 cs2_common.snapshot_filter.
 
 Uso:
-    python cs2_eda.py cs2.db
-    python cs2_eda.py cs2.db --match-id 1 --output plots/
+    python analise/cs2_eda.py cs2.db
+    python analise/cs2_eda.py cs2.db --match-id 1 --output plots/
 """
 
 import argparse
@@ -44,6 +44,7 @@ import seaborn as sns
 from scipy import stats
 from scipy.ndimage import gaussian_filter
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # raiz: cs2_common
 from cs2_common import (after_freeze, canonical_team, fill_kill_teams, is_enemy_kill, live_only,
                         sample_ticks, snapshot_filter)
 
@@ -83,7 +84,7 @@ _setup_style()
 #     y_px = (pos_y0 - pos_y) / scale
 # onde (pos_x0, pos_y0) é o canto superior-esquerdo do radar em coordenadas de jogo.
 
-RADAR_DIR = Path(__file__).resolve().parent / "assets" / "maps"
+RADAR_DIR = Path(__file__).resolve().parent.parent / "assets" / "maps"
 RADAR_SIZE = 1024  # px (lado da imagem de radar)
 
 # Fallback embutido caso assets/maps/map-data.json não exista.

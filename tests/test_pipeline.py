@@ -15,7 +15,9 @@ from unittest import mock
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+ROOT = Path(__file__).resolve().parent.parent
+for folder in ("", "coleta", "analise", "modelagem"):
+    sys.path.insert(0, str(ROOT / folder))
 
 import cs2_common as C
 import cs2_extractors as X
@@ -45,6 +47,12 @@ class FakeParser:
 
     def parse_event(self, name, player=None):
         return self.events.get(name, [])
+
+
+class Layout(unittest.TestCase):
+    def test_radares_sao_encontrados(self):
+        import cs2_eda as E
+        self.assertTrue((E.RADAR_DIR / "map-data.json").exists())
 
 
 class Trades(unittest.TestCase):

@@ -1,6 +1,6 @@
 # TCC 2 — Modelagem (etapa 5)
 
-Três módulos novos, no mesmo diretório dos scripts do TCC 1:
+Módulos da pasta `modelagem/`. Rode os comandos a partir da raiz do projeto:
 
 | Arquivo | Função |
 |---|---|
@@ -18,15 +18,15 @@ pip install scikit-learn xgboost mlxtend scipy matplotlib
 
 ```bash
 # 1. Gera os datasets (opcional, mas permite inspecionar antes de modelar)
-python cs2_model_data.py cs2.db --output datasets/
+python modelagem/cs2_model_data.py cs2.db --output datasets/
 
 # 2. Classificação (~10 min com importância por permutação; --perm-repeats 0 para teste rápido)
-python cs2_classification.py --csv datasets/model_rounds.csv --output results/classificacao
+python modelagem/cs2_classification.py --csv datasets/model_rounds.csv --output results/classificacao
 
 # 3. Regras de associação
-python cs2_rules.py --csv datasets/model_rounds.csv --output results/regras
-python cs2_rules.py --csv datasets/model_rounds.csv --lado T  --output results/regras_T
-python cs2_rules.py --csv datasets/model_rounds.csv --lado CT --output results/regras_CT
+python modelagem/cs2_rules.py --csv datasets/model_rounds.csv --output results/regras
+python modelagem/cs2_rules.py --csv datasets/model_rounds.csv --lado T  --output results/regras_T
+python modelagem/cs2_rules.py --csv datasets/model_rounds.csv --lado CT --output results/regras_CT
 ```
 
 ## Decisões que precisam aparecer no texto

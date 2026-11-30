@@ -26,12 +26,14 @@ Uso:
 
 import logging
 import sqlite3
+import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from scipy import stats
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # raiz: cs2_common
 from cs2_common import (after_freeze, fill_kill_teams, is_enemy_kill, live_only, mark_trades,
                         sample_ticks)
 

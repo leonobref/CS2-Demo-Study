@@ -12,12 +12,14 @@ Extração de eventos de demos CS2 via demoparser2 (>= 0.42.2).
 
 import logging
 import time
+import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from demoparser2 import DemoParser
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # raiz: cs2_common
 from cs2_common import TEAM_NUM, TICKRATE, classify_buy
 
 log = logging.getLogger("cs2_extractors")

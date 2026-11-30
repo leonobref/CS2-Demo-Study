@@ -40,17 +40,19 @@ Decisões de implementação (ver notas técnicas do projeto)
     anterior); dinheiro_total soma economy.money_start (caixa no início).
 
 Uso:
-  python cs2_model_data.py cs2.db --output datasets/
+  python modelagem/cs2_model_data.py cs2.db --output datasets/
 """
 
 import argparse
 import logging
 import sqlite3
+import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # raiz: cs2_common
 from cs2_common import (SIDES, TICKRATE, classify_buy, fill_kill_teams, is_enemy_kill,
                         live_only, series_key, side_lookup)
 
