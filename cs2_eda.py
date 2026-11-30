@@ -16,7 +16,8 @@ Visualizações e estatísticas cobertas:
   - Vantagem econômica por round
 
 Os heatmaps usam as imagens de radar em assets/maps/ (calibração awpy,
-map-data.json) e amostram player_ticks por `tick % N` — ver _ticks_sample.
+map-data.json) e amostram player_ticks por índice de snapshot — ver
+cs2_common.snapshot_filter.
 
 Uso:
     python cs2_eda.py cs2.db
@@ -32,6 +33,8 @@ import sys
 import warnings
 from pathlib import Path
 
+import matplotlib
+matplotlib.use("Agg")  # só grava arquivos; plt.show() bloquearia a cada figura
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 import matplotlib.colors as mcolors
@@ -41,7 +44,10 @@ import seaborn as sns
 from scipy import stats
 from scipy.ndimage import gaussian_filter
 
-warnings.filterwarnings("ignore")
+from cs2_common import (after_freeze, canonical_team, fill_kill_teams, is_enemy_kill, live_only,
+                        sample_ticks, snapshot_filter)
+
+warnings.filterwarnings("ignore", category=FutureWarning)
 log = logging.getLogger("cs2_eda")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s",
                     datefmt="%H:%M:%S")
@@ -156,7 +162,7 @@ def _map_extent_game(map_name: str):
 def _draw_heat_overlay(ax, map_name: str, x: np.ndarray, y: np.ndarray,
                        cmap: str, bins: int = 160, sigma: float = 2.6,
                        alpha: float = 0.85, gamma: float = 0.38,
-                       mask_frac: float = 0.012):
+                       mask_frac: float = 0.012, image: str = None):
     """
     Heatmap de densidade (histograma 2D suavizado por filtro gaussiano) plotado
     em um gráfico X–Y (coordenadas de jogo), com a imagem de radar esmaecida ao
@@ -185,7 +191,7 @@ def _draw_heat_overlay(ax, map_name: str, x: np.ndarray, y: np.ndarray,
     x0, x1, y0, y1 = _map_extent_game(map_name)
     extent = [x0, x1, y0, y1]
 
-    gray = _radar_grayscale(map_name)
+    gray = _radar_grayscale(image or map_name)
     if gray is not None:
         ax.imshow(gray, extent=extent, origin="upper", zorder=1,
                   interpolation="bilinear")
@@ -226,83 +232,24 @@ def _save(fig, output_dir: Path, name: str):
         path = output_dir / f"{name}.png"
         fig.savefig(path, bbox_inches="tight", dpi=150)
         log.info(f"  💾 {path}")
-    plt.show()
     plt.close(fig)
 
 
 def load_db(db_path: str, match_id: int = None) -> dict:
     """Carrega dados do banco, opcionalmente filtrado por match_id."""
     con = sqlite3.connect(db_path)
-    filt = f" WHERE match_id = {match_id}" if match_id else ""
-
     data = {}
-    for t in ["matches","players","rounds","kills","grenades","economy"]:
-        try:
-            data[t] = pd.read_sql(f"SELECT * FROM {t}{filt}", con)
-        except Exception:
-            data[t] = pd.DataFrame()
+    for t in ["matches", "players", "rounds", "kills", "grenades", "economy"]:
+        cond = []
+        if match_id is not None and t != "players":
+            cond.append(f"{'id' if t == 'matches' else 'match_id'} = {int(match_id)}")
+        if t in ("rounds", "kills", "grenades", "economy"):
+            cond.append("round_num > 0")      # fora: warmup, faca, reinícios
+        where = f" WHERE {' AND '.join(cond)}" if cond else ""
+        data[t] = pd.read_sql(f"SELECT * FROM {t}{where}", con)
     con.close()
-
-    # attacker_team/victim_team podem estar vazios no banco (bug de extração).
-    # Reconstrói a partir da tabela economy via steam_id + round.
-    kills = data.get("kills", pd.DataFrame())
-    economy = data.get("economy", pd.DataFrame())
-    if (not kills.empty and not economy.empty
-            and "attacker_team" in kills.columns
-            and kills["attacker_team"].replace("", np.nan).isna().any()):
-        kills["attacker_team"] = kills["attacker_team"].replace("", np.nan)
-        kills["victim_team"]   = kills["victim_team"].replace("", np.nan)
-        team_map = (economy[economy["team_label"].isin(["T", "CT"])]
-                    [["match_id", "round_num", "steam_id", "team_label"]]
-                    .drop_duplicates(subset=["match_id", "round_num", "steam_id"]))
-        kills = kills.merge(
-            team_map.rename(columns={"steam_id": "attacker_steam_id", "team_label": "_at"}),
-            on=["match_id", "round_num", "attacker_steam_id"], how="left",
-        )
-        kills["attacker_team"] = kills["attacker_team"].fillna(kills.pop("_at"))
-        kills = kills.merge(
-            team_map.rename(columns={"steam_id": "victim_steam_id", "team_label": "_vt"}),
-            on=["match_id", "round_num", "victim_steam_id"], how="left",
-        )
-        kills["victim_team"] = kills["victim_team"].fillna(kills.pop("_vt"))
-        data["kills"] = kills
-
+    data["kills"] = fill_kill_teams(data["kills"], data["economy"])
     return data
-
-
-def _ticks_sample(db_path: str, cols: list, match_id: int = None, n: int = 500_000) -> pd.DataFrame:
-    """Sample ~n alive rows from player_ticks via tick-modulo — no full-table sort.
-
-    Sampling on `tick` (not `rowid`) keeps every player represented: each tick has
-    one row per player, so `tick % step = 0` selects whole snapshots uniformly.
-    `rowid % step` would alias the 10-player-per-tick layout and silently drop
-    entire teams when step is a multiple of 10."""
-    filt = f" AND match_id = {match_id}" if match_id else ""
-    col_str = ", ".join(cols)
-    con = sqlite3.connect(db_path)
-    try:
-        total = con.execute(
-            f"SELECT COUNT(*) FROM player_ticks WHERE 1=1{filt}"
-        ).fetchone()[0]
-        if total == 0:
-            return pd.DataFrame(columns=cols)
-        if total <= n:
-            df = pd.read_sql(
-                f"SELECT {col_str} FROM player_ticks WHERE alive = 1{filt}", con
-            )
-        else:
-            step = max(1, total // n)
-            df = pd.read_sql(
-                f"SELECT {col_str} FROM player_ticks"
-                f" WHERE tick % {step} = 0 AND alive = 1{filt}"
-                f" LIMIT {n}",
-                con,
-            )
-    except Exception:
-        df = pd.DataFrame()
-    finally:
-        con.close()
-    return df
 
 
 # =============================================================================
@@ -357,7 +304,7 @@ def descriptive_stats(data: dict, db_path: str = None, match_id: int = None) -> 
 
     # Ticks — sampled from DB to avoid loading 200 M rows into RAM
     if db_path:
-        ticks = _ticks_sample(db_path, ["hp", "speed"], match_id)
+        ticks = sample_ticks(db_path, ["hp", "speed"], match_id)
         for col in ["hp", "speed"]:
             if col in ticks.columns:
                 s = ticks[col].dropna()
@@ -453,8 +400,8 @@ def plot_distributions(data: dict, output_dir: Path = None):
     # 6. Duração dos rounds
     ax = axes[1, 2]
     rounds = data.get("rounds", pd.DataFrame())
-    if not rounds.empty and "tick_start" in rounds.columns and "tick_end" in rounds.columns:
-        dur = ((rounds["tick_end"] - rounds["tick_start"]) / 64).dropna()
+    if not rounds.empty and "tick_round_end" in rounds.columns:
+        dur = ((rounds["tick_round_end"] - rounds["tick_freeze_end"]) / 64).dropna()
         ax.hist(dur, bins=20, color="#5BA85C", edgecolor="white", linewidth=0.5)
         ax.axvline(dur.mean(), color="red", linestyle="--", linewidth=1.2,
                    label=f"Média {dur.mean():.0f}s")
@@ -484,10 +431,10 @@ def plot_boxplots(data: dict, output_dir: Path = None, db_path: str = None, matc
     # 1. Distância de kill por time atacante
     ax = axes[0]
     if not kills.empty and "distance" in kills.columns and "attacker_team" in kills.columns:
-        df_plot = kills[kills["attacker_team"].isin(["T","CT"])].dropna(subset=["distance"])
+        df_plot = kills[is_enemy_kill(kills)].dropna(subset=["distance"])
         order = ["T", "CT"]
         sns.boxplot(data=df_plot, x="attacker_team", y="distance",
-                    order=order, palette=PALETTE, ax=ax,
+                    hue="attacker_team", legend=False, order=order, palette=PALETTE, ax=ax,
                     width=0.5, fliersize=2, linewidth=0.8)
         ax.set_xlabel("Time")
         ax.set_ylabel("Distância (unidades)")
@@ -506,11 +453,12 @@ def plot_boxplots(data: dict, output_dir: Path = None, db_path: str = None, matc
         order = ["eco", "force_buy", "half_buy", "full_buy"]
         colors = ["#E87D3A", "#E8C13A", "#4A90D9", "#5BA85C"]
         sns.boxplot(data=econ, x="buy_type", y="equip_value",
-                    order=order, palette=dict(zip(order, colors)),
+                    hue="buy_type", hue_order=order, legend=False, order=order, palette=dict(zip(order, colors)),
                     ax=ax, width=0.5, fliersize=2, linewidth=0.8)
         ax.set_xlabel("Tipo de compra")
         ax.set_ylabel("Valor do equipamento ($)")
         ax.set_title("Equipamento por tipo de compra")
+        ax.set_xticks(range(len(order)))
         ax.set_xticklabels(["Eco","Force","Half","Full"], rotation=0)
 
     # 3. HP médio por time ao longo dos rounds — aggregated in SQL
@@ -519,19 +467,18 @@ def plot_boxplots(data: dict, output_dir: Path = None, db_path: str = None, matc
         filt = f" AND match_id = {match_id}" if match_id else ""
         con = sqlite3.connect(db_path)
         try:
+            every = snapshot_filter(con, 8)
             hp_round = pd.read_sql(f"""
                 SELECT round_num, team_label, AVG(hp) AS hp
                 FROM player_ticks
-                WHERE alive = 1 AND team_label IN ('T', 'CT'){filt}
+                WHERE alive = 1 AND round_num > 0 AND team_label IN ('T', 'CT') AND {every}{filt}
                 GROUP BY round_num, team_label
             """, con)
-        except Exception:
-            hp_round = pd.DataFrame()
         finally:
             con.close()
         if not hp_round.empty:
             sns.boxplot(data=hp_round, x="team_label", y="hp",
-                        palette=PALETTE, ax=ax, width=0.5, fliersize=2, linewidth=0.8)
+                        hue="team_label", legend=False, palette=PALETTE, ax=ax, width=0.5, fliersize=2, linewidth=0.8)
             ax.set_xlabel("Time")
             ax.set_ylabel("HP médio por round")
             ax.set_title("HP médio (jogadores vivos) por time")
@@ -585,9 +532,11 @@ def plot_correlation(data: dict, output_dir: Path = None):
 
     numeric_cols = ["kills_total","hs_rate","avg_dist",
                     "ct_equip","t_equip","eco_adv_ct","ct_rifles","t_rifles","ct_wins"]
+    # Coluna constante não tem correlação definida (viraria NaN no gráfico)
+    numeric_cols = [c for c in numeric_cols if merged[c].nunique() > 1]
     df_corr = merged[numeric_cols].dropna()
 
-    if df_corr.empty or len(df_corr) < 5:
+    if len(df_corr) < 5 or "ct_wins" not in df_corr:
         log.warning("  Poucos dados para correlação significativa.")
         return
 
@@ -713,12 +662,15 @@ def plot_grenades(data: dict, output_dir: Path = None):
     ax = axes[2]
     if "round_num" in grenades.columns:
         grn_round = grenades.groupby(["round_num","grenade_type"]).size().unstack(fill_value=0)
+        # Média por partida: nem toda partida chega aos rounds finais
+        played = data["rounds"].groupby("round_num")["match_id"].nunique()
+        grn_round = grn_round.div(played.reindex(grn_round.index), axis=0)
         for col, color in grenade_colors.items():
             if col in grn_round.columns:
                 ax.plot(grn_round.index, grn_round[col],
                         label=col, color=color, linewidth=1.5, alpha=0.8)
         ax.set_xlabel("Round")
-        ax.set_ylabel("Quantidade")
+        ax.set_ylabel("Média por partida")
         ax.set_title("Granadas por round")
         ax.legend(fontsize=7)
 
@@ -736,43 +688,15 @@ def plot_positioning_heatmap(db_path: str, team: str = "CT",
     """
     Heatmap de posicionamento 2D sobreposto ao mapa.
     Separa por time, opcionalmente filtra por round.
-    Queries the DB directly with rowid-modulo sampling to stay under 200 K rows.
+    Amostra por snapshot direto no banco, com até ~200 mil linhas.
     """
     log.info(f"🗺  Gerando heatmap de posicionamento ({team})...")
 
-    filt_parts = [
-        f"team_label = '{team}'", "alive = 1",
-        "pos_x IS NOT NULL", "pos_y IS NOT NULL",
-    ]
-    if match_id:
-        filt_parts.append(f"match_id = {match_id}")
+    where = f"team_label = '{team}' AND pos_x IS NOT NULL AND pos_y IS NOT NULL"
+    where += f" AND {after_freeze('player_ticks')}"
     if round_num:
-        filt_parts.append(f"round_num = {round_num}")
-    where = " AND ".join(filt_parts)
-
-    n = 200_000
-    con = sqlite3.connect(db_path)
-    try:
-        total = con.execute(f"SELECT COUNT(*) FROM player_ticks WHERE {where}").fetchone()[0]
-        if total == 0:
-            log.warning("  Nenhum dado após filtros.")
-            con.close()
-            return
-        if total <= n:
-            df = pd.read_sql(f"SELECT pos_x, pos_y FROM player_ticks WHERE {where}", con)
-        else:
-            step = max(1, total // n)
-            df = pd.read_sql(
-                f"SELECT pos_x, pos_y FROM player_ticks"
-                f" WHERE tick % {step} = 0 AND {where}"
-                f" LIMIT {n}",
-                con,
-            )
-    except Exception as e:
-        log.warning(f"  Erro ao carregar ticks: {e}")
-        df = pd.DataFrame()
-    finally:
-        con.close()
+        where += f" AND round_num = {int(round_num)}"
+    df = sample_ticks(db_path, ["pos_x", "pos_y"], match_id, n=200_000, where=where)
 
     if df.empty:
         log.warning("  Nenhum dado após filtros.")
@@ -826,7 +750,36 @@ def _map_display_name(map_name: str) -> str:
     return map_name.removeprefix("de_").replace("_", " ").title()
 
 
-def plot_map_heatmaps(db_path: str, output_dir: Path = None):
+def _levels(map_name: str, z: np.ndarray):
+    """
+    Andares do mapa: [(imagem, rótulo, máscara)]. Só separa quando há radar do
+    andar inferior (Nuke); sobrepor os dois misturaria áreas distintas.
+    """
+    lower = MAP_DATA.get(map_name, {}).get("lower_level_max_units", -1e6)
+    if lower > -1e5 and (RADAR_DIR / f"{map_name}_lower.png").exists():
+        return [(map_name, " — andar superior", z > lower),
+                (f"{map_name}_lower", " — andar inferior", z <= lower)]
+    return [(map_name, "", np.ones(len(z), dtype=bool))]
+
+
+def _plot_sides(df: pd.DataFrame, map_name: str, title: str, who: str = "Lado"):
+    """Painéis CT/T (colunas) por andar (linhas). df: colunas x, y, z, side."""
+    n_rows = len(_levels(map_name, df["z"].to_numpy()))
+    fig, axes = plt.subplots(n_rows, 2, figsize=(13, 6.8 * n_rows), squeeze=False)
+    fig.suptitle(title, fontsize=14, fontweight="bold")
+    for c, (side, cmap) in enumerate([("CT", "Blues"), ("T", "Reds")]):
+        sdf = df[df["side"] == side]
+        for row, (image, label, mask) in enumerate(_levels(map_name, sdf["z"].to_numpy())):
+            n = _draw_heat_overlay(axes[row, c], map_name, sdf["x"].to_numpy()[mask],
+                                   sdf["y"].to_numpy()[mask], cmap=cmap, image=image)
+            axes[row, c].set_title(f"{who} {side}{label}  ({n:,} ticks)" if n
+                                   else f"{who} {side}{label} — sem dados", fontsize=11,
+                                   color=CT_COLOR if side == "CT" else T_COLOR)
+    fig.tight_layout()
+    return fig
+
+
+def plot_map_heatmaps(db_path: str, output_dir: Path = None, match_id: int = None):
     """
     Heatmap de posicionamento 2D por mapa, separado por lado (CT/T),
     sobreposto à imagem oficial de radar do mapa.
@@ -835,16 +788,19 @@ def plot_map_heatmaps(db_path: str, output_dir: Path = None):
     log.info("🗺  Gerando heatmaps por mapa (overlay no radar)...")
 
     con = sqlite3.connect(db_path)
-    # step=20 → ~5 % sample; keeps each map under ~500 K rows even with 100 M total ticks
-    df = pd.read_sql("""
-        SELECT pt.pos_x, pt.pos_y, pt.team_label, m.map_name
+    # 1 a cada 5 snapshots gravados
+    df = pd.read_sql(f"""
+        SELECT pt.pos_x AS x, pt.pos_y AS y, pt.pos_z AS z,
+               pt.team_label AS side, m.map_name
         FROM player_ticks pt
         JOIN matches m ON pt.match_id = m.id
         WHERE pt.alive = 1
+          AND {after_freeze('pt')}
           AND pt.pos_x IS NOT NULL
           AND pt.pos_y IS NOT NULL
           AND pt.team_label IN ('T', 'CT')
-          AND pt.tick % 20 = 0
+          AND {snapshot_filter(con, 5, "pt.tick")}
+          {f"AND pt.match_id = {int(match_id)}" if match_id is not None else ""}
     """, con)
     con.close()
 
@@ -863,20 +819,7 @@ def plot_map_heatmaps(db_path: str, output_dir: Path = None):
         map_df = df[df["map_name"] == map_name]
         display = _map_display_name(map_name)
 
-        fig, axes = plt.subplots(1, 2, figsize=(13, 6.8))
-        fig.suptitle(f"Heatmap de Posicionamento — {display}",
-                     fontsize=14, fontweight="bold")
-
-        for ax, (team, cmap) in zip(axes, [("CT", "Blues"), ("T", "Reds")]):
-            team_df = map_df[map_df["team_label"] == team]
-            n = _draw_heat_overlay(ax, map_name,
-                                   team_df["pos_x"].to_numpy(),
-                                   team_df["pos_y"].to_numpy(),
-                                   cmap=cmap)
-            ax.set_title(f"Lado {team}  ({n:,} ticks)", fontsize=11,
-                         color=CT_COLOR if team == "CT" else T_COLOR)
-
-        plt.tight_layout()
+        fig = _plot_sides(map_df, map_name, f"Heatmap de Posicionamento — {display}")
         fname = f"09_heatmap_{map_name}"
         _save(fig, output_dir, fname)
         log.info(f"  ✅ {display}: {len(map_df):,} ticks plotados")
@@ -887,7 +830,7 @@ def plot_map_heatmaps(db_path: str, output_dir: Path = None):
 # =============================================================================
 
 def plot_team_map_heatmaps(db_path: str, output_dir: Path = None,
-                           sample_step: int = 40):
+                           sample_step: int = 5, match_id: int = None):
     """
     Heatmap de posicionamento por equipe real (team_name de match_players),
     separado por lado (CT/T) e por mapa, sobreposto ao radar oficial.
@@ -905,6 +848,7 @@ def plot_team_map_heatmaps(db_path: str, output_dir: Path = None,
     df = pd.read_sql(f"""
         SELECT pt.pos_x        AS x,
                pt.pos_y        AS y,
+               pt.pos_z        AS z,
                pt.team_label   AS side,
                mt.map_name     AS map,
                mp.team_name    AS team
@@ -917,7 +861,9 @@ def plot_team_map_heatmaps(db_path: str, output_dir: Path = None,
           AND pt.pos_y IS NOT NULL
           AND pt.team_label IN ('T', 'CT')
           AND mp.team_name IS NOT NULL
-          AND pt.tick % {sample_step} = 0
+          AND {after_freeze('pt')}
+          AND {snapshot_filter(con, sample_step, "pt.tick")}
+          {f"AND pt.match_id = {int(match_id)}" if match_id is not None else ""}
     """, con)
     con.close()
 
@@ -925,6 +871,8 @@ def plot_team_map_heatmaps(db_path: str, output_dir: Path = None,
         log.warning("  Sem dados de posicionamento por equipe.")
         return
 
+    # O nome do time varia entre torneios (ex.: "Spirit" e "Team Spirit")
+    df["team"] = df["team"].map(canonical_team)
     teams = sorted(df["team"].dropna().unique())
     log.info(f"  Equipes: {', '.join(teams)}")
 
@@ -938,22 +886,8 @@ def plot_team_map_heatmaps(db_path: str, output_dir: Path = None,
             md = team_df[team_df["map"] == map_name]
             display = _map_display_name(map_name)
 
-            fig, axes = plt.subplots(1, 2, figsize=(13, 6.8))
-            fig.suptitle(f"Posicionamento — {team} em {display}",
-                         fontsize=14, fontweight="bold")
-
-            for ax, (side, cmap) in zip(axes, [("CT", "Blues"), ("T", "Reds")]):
-                sdf = md[md["side"] == side]
-                n = _draw_heat_overlay(ax, map_name,
-                                       sdf["x"].to_numpy(), sdf["y"].to_numpy(),
-                                       cmap=cmap)
-                label = f"{team} como {side}  ({n:,} ticks)"
-                if n == 0:
-                    label = f"{team} como {side} — sem dados"
-                ax.set_title(label, fontsize=11,
-                             color=CT_COLOR if side == "CT" else T_COLOR)
-
-            plt.tight_layout()
+            fig = _plot_sides(md, map_name, f"Posicionamento — {team} em {display}",
+                              who=f"{team} como")
             _save(fig, team_dir, map_name)
             log.info(f"  ✅ {team} / {display}: {len(md):,} ticks")
 
@@ -971,7 +905,9 @@ def plot_economy_timeline(data: dict, output_dir: Path = None):
     if econ.empty or rounds.empty:
         return
 
-    econ_round = econ.groupby(["round_num","team_label"])["equip_value"].sum().unstack(fill_value=0)
+    # Média por partida: somar faria os rounds finais caírem por haver menos partidas
+    econ_round = (econ.groupby(["match_id", "round_num", "team_label"])["equip_value"].sum()
+                      .groupby(["round_num", "team_label"]).mean().unstack())
 
     fig, axes = plt.subplots(2, 1, figsize=(13, 8), sharex=True)
     fig.suptitle("Evolução Econômica por Round", fontsize=13, fontweight="bold")
@@ -984,7 +920,7 @@ def plot_economy_timeline(data: dict, output_dir: Path = None):
     if "T" in econ_round.columns:
         ax.fill_between(econ_round.index, econ_round["T"], alpha=0.3, color=T_COLOR)
         ax.plot(econ_round.index, econ_round["T"], color=T_COLOR, linewidth=2, label="T")
-    ax.set_ylabel("Equipamento total ($)")
+    ax.set_ylabel("Equipamento da equipe ($, média)")
     ax.set_title("Valor de equipamento por time")
     ax.legend()
 
@@ -1005,8 +941,9 @@ def plot_economy_timeline(data: dict, output_dir: Path = None):
         ax.set_title("Vantagem econômica relativa (CT − T)")
         ax.set_xlabel("Round")
 
-    # Overlay com vencedor
-    for _, r in rounds.iterrows():
+    # Overlay com vencedor: só faz sentido para uma única partida
+    single = rounds["match_id"].nunique() == 1
+    for _, r in (rounds if single else rounds.iloc[0:0]).iterrows():
         rn = r.get("round_num")
         winner = r.get("winner_team")
         if rn and winner:
@@ -1039,8 +976,8 @@ def plot_win_rates(data: dict, output_dir: Path = None):
     # 1. Opening kill → win rate
     ax = axes[0]
     if not kills.empty and "round_num" in kills.columns:
-        opening = kills.sort_values("tick").groupby(["match_id","round_num"]).first() \
-                       .reset_index()[["match_id","round_num","attacker_team"]]
+        valid = live_only(kills[is_enemy_kill(kills)], rounds)
+        opening = valid.sort_values("tick").drop_duplicates(["match_id","round_num"])[["match_id","round_num","attacker_team"]]
         opening = opening.merge(rounds[["match_id","round_num","winner_team"]],
                                 on=["match_id","round_num"])
         opening["won_opening"] = (opening["attacker_team"] == opening["winner_team"]).astype(int)
@@ -1076,7 +1013,8 @@ def plot_win_rates(data: dict, output_dir: Path = None):
             ax.text(bar.get_x()+bar.get_width()/2, bar.get_height()+1,
                     f"{val:.0f}%", ha="center", fontsize=10, fontweight="500")
         ax.set_xticks(range(len(wr_buy)))
-        ax.set_xticklabels(["Eco","Force","Half","Full"], rotation=0)
+        short = {"eco": "Eco", "force_buy": "Force", "half_buy": "Half", "full_buy": "Full"}
+        ax.set_xticklabels([short[b] for b in wr_buy.index], rotation=0)
         ax.set_ylim(0, 100)
         ax.set_ylabel("Win rate (%)")
         ax.set_title("Win rate por tipo de compra")
@@ -1087,7 +1025,7 @@ def plot_win_rates(data: dict, output_dir: Path = None):
         wr = rounds.dropna(subset=["winner_team"]).groupby(["win_reason_label","winner_team"]).size().unstack(fill_value=0)
         if not wr.empty and not wr.select_dtypes("number").empty:
             wr.plot(kind="barh", ax=ax,
-                    color=[CT_COLOR, T_COLOR], edgecolor="white", linewidth=0.3)
+                    color=[PALETTE[c] for c in wr.columns], edgecolor="white", linewidth=0.3)
             ax.set_xlabel("Rounds")
             ax.set_title("Rounds por tipo de vitória")
             ax.legend(title="Time", fontsize=8)
@@ -1118,8 +1056,8 @@ def run_eda(db_path: str, match_id: int = None, output_dir: str = None):
     plot_correlation(data, out)
     plot_scatter(data, out)
     plot_grenades(data, out)
-    plot_map_heatmaps(db_path, out)
-    plot_team_map_heatmaps(db_path, out)
+    plot_map_heatmaps(db_path, out, match_id)
+    plot_team_map_heatmaps(db_path, out, match_id=match_id)
     plot_economy_timeline(data, out)
     plot_win_rates(data, out)
 

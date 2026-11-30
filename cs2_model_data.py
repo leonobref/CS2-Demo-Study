@@ -31,17 +31,13 @@ Grupos de variáveis
 
 Decisões de implementação (ver notas técnicas do projeto)
 ----------------------------------------------------------
-  * O demoparser2 não popula attacker_steam_id. O lado de quem matou é
-    derivado do lado da VÍTIMA, obtido na tabela economy (round a round,
-    o que respeita a troca de lado no intervalo). attacker_team é usado
-    apenas quando estiver preenchido.
-  * Kills: round_num > 0, armas de faca excluídas, lados T/CT apenas.
-  * As colunas t_score/ct_score da tabela rounds acumulam vitórias por LADO,
-    não por equipe. O placar por equipe é reconstruído aqui identificando
-    cada equipe pelo seu elenco (steam_ids) na tabela economy.
-  * economy.money_start contém round_start_equip_value (equipamento trazido
-    do round anterior), não o dinheiro em caixa. Por isso a feature
-    econômica principal é equip_value.
+  * Kills: só rounds válidos e até a decisão do round (tick_round_end). Suicídio,
+    queda, C4 e fogo amigo não contam como opening kill.
+  * "Granada usada antes do opening" = granada DETONADA até o opening kill.
+  * O placar por equipe é reconstruído pelo elenco (steam_ids da economy), o
+    que respeita as trocas de lado no intervalo e na prorrogação.
+  * equip_inicio_total soma economy.equip_start (equipamento trazido do round
+    anterior); dinheiro_total soma economy.money_start (caixa no início).
 
 Uso:
   python cs2_model_data.py cs2.db --output datasets/
@@ -49,28 +45,22 @@ Uso:
 
 import argparse
 import logging
-import re
 import sqlite3
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+from cs2_common import (SIDES, TICKRATE, classify_buy, fill_kill_teams, is_enemy_kill,
+                        live_only, series_key, side_lookup)
+
 log = logging.getLogger("cs2_model_data")
-
-TICKRATE = 64
-SIDES = ("T", "CT")
-KNIFE_PATTERN = r"knife|bayonet|karambit|dagger"
-
-# Mesmos limiares do _classify_buy() do cs2_extractors.py, aplicados à média
-# de equipamento por jogador da equipe.
-BUY_THRESHOLDS = [(1000, "eco"), (2700, "force_buy"), (4000, "half_buy")]
 
 GRENADE_COLS = {
     "SmokeGrenade": "smokes",
     "Flashbang": "flashes",
     "HEGrenade": "hes",
-    "Molotov": "molotovs",
+    "Inferno": "molotovs",   # molotov e incendiária detonam como inferno
 }
 
 
@@ -89,21 +79,21 @@ def load_tables(db_path: str) -> dict:
         t = {
             "matches": _read(conn, "SELECT id AS match_id, demo_file, map_name FROM matches"),
             "rounds": _read(conn, """
-                SELECT match_id, round_num, tick_start, tick_freeze_end, tick_end,
+                SELECT match_id, round_num, tick_start, tick_freeze_end, tick_round_end,
                        winner_team, win_reason_label
                 FROM rounds
                 WHERE round_num > 0 AND winner_team IN ('T', 'CT')
             """),
             "economy": _read(conn, """
                 SELECT match_id, round_num, steam_id, team_label,
-                       money_start, equip_value, buy_type,
+                       money_start, equip_start, equip_value, buy_type,
                        has_rifle, has_awp, has_armor, has_helmet, has_defuser
                 FROM economy
                 WHERE round_num > 0 AND team_label IN ('T', 'CT')
             """),
             "kills": _read(conn, """
-                SELECT match_id, round_num, tick, attacker_team, victim_team,
-                       victim_steam_id, weapon
+                SELECT match_id, round_num, tick, attacker_steam_id, attacker_team,
+                       victim_steam_id, victim_team, weapon
                 FROM kills
                 WHERE round_num > 0
             """),
@@ -126,27 +116,6 @@ def load_tables(db_path: str) -> dict:
 # AUXILIARES
 # =============================================================================
 
-def series_key(demo_file: str) -> str:
-    """
-    Chave da série (MD3/MD5) a partir do nome da demo.
-    'faze-vs-vitality-m1-nuke-p1.dem' → 'faze-vs-vitality'
-    Se o padrão '-m<n>' não existir, devolve o nome sem extensão
-    (cada mapa vira seu próprio grupo — comportamento conservador).
-    """
-    stem = Path(str(demo_file)).stem.lower()
-    key = re.sub(r"-m\d+.*$", "", stem)
-    return key or stem
-
-
-def classify_team_buy(mean_equip: float) -> str:
-    if pd.isna(mean_equip):
-        return "unknown"
-    for limit, label in BUY_THRESHOLDS:
-        if mean_equip < limit:
-            return label
-    return "full_buy"
-
-
 def round_phase(round_num: int) -> str:
     """CS2 usa MR12: 1–12 primeira metade, 13–24 segunda, 25+ prorrogação."""
     if round_num <= 12:
@@ -154,13 +123,6 @@ def round_phase(round_num: int) -> str:
     if round_num <= 24:
         return "2a_metade"
     return "prorrogacao"
-
-
-def _side_lookup(economy: pd.DataFrame) -> pd.DataFrame:
-    """(match_id, round_num, steam_id) → lado naquele round."""
-    return (economy[["match_id", "round_num", "steam_id", "team_label"]]
-            .dropna(subset=["steam_id"])
-            .drop_duplicates(["match_id", "round_num", "steam_id"]))
 
 
 # =============================================================================
@@ -172,7 +134,8 @@ def economy_features(economy: pd.DataFrame) -> pd.DataFrame:
     agg = g.agg(
         equip_total=("equip_value", "sum"),
         equip_mean=("equip_value", "mean"),
-        equip_inicio_total=("money_start", "sum"),
+        equip_inicio_total=("equip_start", "sum"),
+        dinheiro_total=("money_start", "sum"),
         rifles=("has_rifle", "sum"),
         awps=("has_awp", "sum"),
         armors=("has_armor", "sum"),
@@ -180,7 +143,7 @@ def economy_features(economy: pd.DataFrame) -> pd.DataFrame:
         defusers=("has_defuser", "sum"),
         n_players=("steam_id", "nunique"),
     ).reset_index()
-    agg["buy_team"] = agg["equip_mean"].apply(classify_team_buy)
+    agg["buy_team"] = agg["equip_mean"].apply(classify_buy)
 
     wide = agg.pivot(index=["match_id", "round_num"], columns="team_label")
     wide.columns = [f"{side.lower()}_{col}" for col, side in wide.columns]
@@ -247,34 +210,18 @@ def team_context(rounds: pd.DataFrame, economy: pd.DataFrame) -> pd.DataFrame:
 # 3. OPENING KILL E UTILIDADE ANTES DO PRIMEIRO CONTATO (intra-round)
 # =============================================================================
 
-def _kills_with_sides(kills: pd.DataFrame, sides: pd.DataFrame) -> pd.DataFrame:
-    k = kills[~kills["weapon"].fillna("").str.lower().str.contains(KNIFE_PATTERN)].copy()
-
-    k = k.merge(sides.rename(columns={"steam_id": "victim_steam_id",
-                                      "team_label": "victim_side"}),
-                on=["match_id", "round_num", "victim_steam_id"], how="left")
-    # Fallback: victim_team, se a coluna tiver sido preenchida
-    k["victim_side"] = k["victim_side"].fillna(
-        k["victim_team"].where(k["victim_team"].isin(SIDES)))
-
-    # Lado de quem matou: attacker_team quando existir; senão o oposto da vítima
-    opposite = k["victim_side"].map({"T": "CT", "CT": "T"})
-    k["killer_side"] = k["attacker_team"].where(k["attacker_team"].isin(SIDES), opposite)
-    k = k.dropna(subset=["victim_side", "killer_side"])
-    k["teamkill"] = (k["killer_side"] == k["victim_side"]).astype(int)
-    return k
-
-
 def opening_features(kills: pd.DataFrame, grenades: pd.DataFrame,
-                     rounds: pd.DataFrame, sides: pd.DataFrame) -> pd.DataFrame:
-    k = _kills_with_sides(kills, sides)
-    k = k[k["teamkill"] == 0].sort_values("tick")
+                     rounds: pd.DataFrame, economy: pd.DataFrame) -> pd.DataFrame:
+    sides = side_lookup(economy)
+    k = fill_kill_teams(kills, economy)
+    k = live_only(k[is_enemy_kill(k)], rounds).sort_values("tick")
+    k["killer_side"] = k["attacker_team"]
     first = k.groupby(["match_id", "round_num"]).head(1)
 
     op = first[["match_id", "round_num", "tick", "killer_side", "weapon"]].rename(
         columns={"tick": "opening_tick", "killer_side": "opening_side",
                  "weapon": "opening_weapon"})
-    op = rounds[["match_id", "round_num", "tick_freeze_end", "tick_end"]].merge(
+    op = rounds[["match_id", "round_num", "tick_freeze_end", "tick_round_end"]].merge(
         op, on=["match_id", "round_num"], how="left")
 
     op["opening_t"] = (op["opening_side"] == "T").astype(float)
@@ -291,9 +238,9 @@ def opening_features(kills: pd.DataFrame, grenades: pd.DataFrame,
         g["thrower_team"].where(g["thrower_team"].isin(SIDES)))
     g = g[g["grenade_type"].isin(GRENADE_COLS) & g["thrower_side"].isin(SIDES)]
 
-    g = g.merge(op[["match_id", "round_num", "tick_freeze_end", "opening_tick", "tick_end"]],
+    g = g.merge(op[["match_id", "round_num", "tick_freeze_end", "opening_tick", "tick_round_end"]],
                 on=["match_id", "round_num"], how="inner")
-    limit = g["opening_tick"].fillna(g["tick_end"])
+    limit = g["opening_tick"].fillna(g["tick_round_end"])
     g = g[(g["tick"] <= limit)]
     # Granadas lançadas antes do freeze_end não existem no jogo; o filtro protege
     # contra atribuição de round imprecisa
@@ -305,7 +252,7 @@ def opening_features(kills: pd.DataFrame, grenades: pd.DataFrame,
     counts.columns = [f"{side.lower()}_{gcol}_pre" for side, gcol in counts.columns]
     counts = counts.reset_index()
 
-    out = op.drop(columns=["tick_freeze_end", "tick_end", "opening_tick",
+    out = op.drop(columns=["tick_freeze_end", "tick_round_end", "opening_tick",
                            "opening_weapon"]).merge(counts, on=["match_id", "round_num"],
                                                     how="left")
     for side in ("t", "ct"):
@@ -337,21 +284,20 @@ IN_ROUND_FEATURES = [
     "opening_t", "opening_awp", "time_to_opening_s",
     "t_smokes_pre", "t_flashes_pre", "t_hes_pre", "t_molotovs_pre",
     "ct_smokes_pre", "ct_flashes_pre", "ct_hes_pre", "ct_molotovs_pre",
-    "t_util_pre", "ct_util_pre",
 ]
 
-# Diferenças T − CT: combinações lineares exatas de colunas já presentes nas
+# Diferenças T − CT e totais de utilidade: combinações lineares exatas de colunas já presentes nas
 # listas acima. Ficam no CSV (úteis para EDA e regras de associação), mas
 # não entram nos modelos, para não tornar instáveis os coeficientes da
 # logística nem dividir artificialmente a importância por permutação.
-DIFF_COLUMNS = ["score_diff", "diff_equip_total", "diff_rifles", "diff_util_pre"]
+DIFF_COLUMNS = ["score_diff", "diff_equip_total", "diff_rifles", "diff_util_pre",
+                "t_util_pre", "ct_util_pre"]
 
 
 def build_round_dataset(db_path: str) -> pd.DataFrame:
     log.info(f"📂 Lendo {db_path}")
     t = load_tables(db_path)
     rounds, economy = t["rounds"], t["economy"]
-    sides = _side_lookup(economy)
 
     df = rounds.merge(t["matches"], on="match_id", how="left")
     df["series"] = df["demo_file"].apply(series_key)
@@ -361,7 +307,7 @@ def build_round_dataset(db_path: str) -> pd.DataFrame:
 
     df = df.merge(economy_features(economy), on=["match_id", "round_num"], how="left")
     df = df.merge(team_context(rounds, economy), on=["match_id", "round_num"], how="left")
-    df = df.merge(opening_features(t["kills"], t["grenades"], rounds, sides),
+    df = df.merge(opening_features(t["kills"], t["grenades"], rounds, economy),
                   on=["match_id", "round_num"], how="left")
 
     # Rounds sem snapshot econômico de algum dos lados não servem ao modelo
@@ -375,6 +321,11 @@ def build_round_dataset(db_path: str) -> pd.DataFrame:
     if len(odd):
         log.warning(f"  ⚠ {len(odd)} rounds com contagem de jogadores ≠ 5 em algum lado "
                     f"(verificar coaches/desconexões)")
+
+    constant = [c for c in PRE_ROUND_FEATURES + IN_ROUND_FEATURES
+                if c in df.columns and df[c].nunique(dropna=False) <= 1]
+    if constant:
+        log.warning(f"  ⚠ Variáveis constantes (provável falha de extração): {constant}")
 
     keep = (["match_id", "series", "map_name", "round_num", "phase", "winner_team",
              "win_reason_label", "t_win", "t_buy_team", "ct_buy_team", "opening_side"]
