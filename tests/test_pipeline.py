@@ -112,6 +112,42 @@ class Features(unittest.TestCase):
         self.assertFalse({"t_util_pre", "ct_util_pre"} & set(M.IN_ROUND_FEATURES))
 
 
+class Buy(unittest.TestCase):
+    def test_pistol_nunca_e_eco_nem_force(self):
+        for n in (1, 13):
+            for v in (200, 850, 1200, np.nan):
+                self.assertEqual(C.classify_buy(v, n), "pistol")
+
+    def test_limites_fora_do_pistol(self):
+        got = [C.classify_buy(v, 2) for v in (0, 999, 1000, 2699, 2700, 3999, 4000)]
+        self.assertEqual(got, ["eco", "eco", "force_buy", "force_buy",
+                               "half_buy", "half_buy", "full_buy"])
+        self.assertEqual(C.classify_buy(np.nan, 2), "unknown")
+
+    def test_prorrogacao_nao_tem_pistol(self):
+        self.assertFalse(any(C.is_pistol_round(n) for n in (2, 12, 14, 24, 25, 28, 31, 37)))
+
+    def test_equipe_usa_a_mesma_regra(self):
+        e = pd.DataFrame([dict(match_id=1, round_num=n, team_label=s, steam_id=s, equip_value=800,
+                               equip_start=200, money_start=800, has_rifle=0, has_awp=0, has_armor=0,
+                               has_helmet=0, has_defuser=0) for n in (1, 2) for s in ("T", "CT")])
+        out = M.economy_features(e).set_index("round_num")
+        self.assertEqual(out["t_buy_team"].to_dict(), {1: "pistol", 2: "eco"})
+
+    def test_preparacao_corrige_banco_antigo(self):
+        e = pd.DataFrame([dict(match_id=1, round_num=1, steam_id="a", equip_value=800, buy_type="eco")])
+        self.assertEqual(Prep.clean_economy(e)["buy_type"].tolist(), ["pistol"])
+
+    def test_itens_de_pistol_nao_se_repetem(self):
+        base = dict(side="T", map_name="de_nuke", phase="1a_metade", win=1, is_pistol=1,
+                    buy_team="pistol", buy_opp="pistol", equip_diff=0, awps=0, score_diff=0,
+                    won_prev=np.nan, opening_won=1, smokes_pre=0, flashes_pre=0, molotovs_pre=0,
+                    util_pre=0, util_pre_opp=0)
+        items = R.side_to_items(pd.Series(base), 5000)
+        self.assertEqual([i for i in items if "pistol" in i], ["compra=pistol"])
+        self.assertNotIn("is_pistol", M.PRE_ROUND_FEATURES)
+
+
 class Names(unittest.TestCase):
     def test_apelidos_de_times(self):
         self.assertEqual(C.canonical_team("Team Spirit"), C.canonical_team("Spirit"))

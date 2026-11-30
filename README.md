@@ -53,6 +53,7 @@ Bancos de formato antigo são recusados: renomeie e gere outro.
 - `round_num = -1`: fora de round válido (warmup, faca, trecho reiniciado).
 - Nomes de times ficam como na demo; a análise os unifica por `TEAM_ALIASES`
   (`cs2_common.py`). Ao incluir torneios novos, confira se há variações.
+- `economy.buy_type`: `pistol` (rounds 1 e 13), `eco`, `force_buy`, `half_buy`, `full_buy`.
 - Heatmaps e `feat_zones` não incluem o freeze time.
 - `t_killed` = os T foram eliminados (vitória CT).
 

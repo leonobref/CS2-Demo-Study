@@ -84,11 +84,12 @@ def side_to_items(r: pd.Series, econ_gap: float) -> list:
         f"mapa={str(r['map_name']).replace('de_', '')}",
         f"fase={r['phase']}",
         f"compra={r['buy_team']}",
-        f"adversario={r['buy_opp']}",
         "resultado=vitoria" if r["win"] == 1 else "resultado=derrota",
     ]
-    if r["is_pistol"] == 1:
-        items.append("pistol=sim")
+    # No pistol os dois lados têm a mesma categoria: "compra=pistol" já diz tudo, e
+    # repetir em "adversario" geraria regras duplicadas
+    if r["buy_team"] != "pistol":
+        items.append(f"adversario={r['buy_opp']}")
 
     # Vantagem econômica: diferença de equipamento total entre as equipes
     ed = r["equip_diff"]

@@ -34,7 +34,7 @@ import pandas as pd
 from scipy import stats
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # raiz: cs2_common
-from cs2_common import (after_freeze, fill_kill_teams, is_enemy_kill, live_only, mark_trades,
+from cs2_common import (after_freeze, buy_types, fill_kill_teams, is_enemy_kill, live_only, mark_trades,
                         sample_ticks)
 
 log = logging.getLogger("cs2_prep")
@@ -141,7 +141,8 @@ def clean_economy(df: pd.DataFrame) -> pd.DataFrame:
         return df
     original = len(df)
 
-    df = df.drop_duplicates(subset=["match_id", "steam_id", "round_num"])
+    df = df.drop_duplicates(subset=["match_id", "steam_id", "round_num"]).copy()
+    df["buy_type"] = buy_types(df)
 
     # Valores impossíveis de dinheiro (CS2 máx = 16000)
     for col in ["money_start", "equip_value", "money_spent"]:
@@ -294,6 +295,7 @@ def feature_economy_advantage(economy: pd.DataFrame) -> pd.DataFrame:
         avg_equip    = ("equip_value",  "mean"),
         total_money  = ("money_start",  "sum"),
         n_full_buy   = ("buy_type",     lambda x: (x == "full_buy").sum()),
+        n_pistol     = ("buy_type",     lambda x: (x == "pistol").sum()),
         n_eco        = ("buy_type",     lambda x: (x == "eco").sum()),
         n_force      = ("buy_type",     lambda x: (x == "force_buy").sum()),
         n_awp        = ("has_awp",      "sum"),

@@ -59,6 +59,8 @@ python modelagem/cs2_rules.py --csv datasets/model_rounds.csv --lado CT --output
 - Molotovs vêm do evento `Inferno` (molotov e incendiária).
 - `t_util_pre`/`ct_util_pre` ficam no CSV, mas fora dos modelos: são somas exatas das
   quatro granadas.
+- Pistol (rounds 1 e 13) é categoria de compra própria, separada de eco e force. Por isso
+  `is_pistol` fica fora dos modelos e as regras usam `compra=pistol`.
 - A classificação aborta se houver variável constante (`--allow-constant` ignora).
 - A coluna `robusta` das regras exige p ajustado < 0,05 **e** IC 95% do lift, por
   bootstrap de séries, acima de 1.

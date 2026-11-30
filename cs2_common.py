@@ -17,6 +17,8 @@ TRADE_WINDOW = 5 * TICKRATE          # 5 segundos
 SIDES = ("T", "CT")
 TEAM_NUM = {2: "T", 3: "CT"}
 BUY_THRESHOLDS = [(1000, "eco"), (2700, "force_buy"), (4000, "half_buy")]
+PISTOL_ROUNDS = (1, 13)              # MR12; a prorrogação começa com dinheiro cheio
+BUY_ORDER = ["pistol", "eco", "force_buy", "half_buy", "full_buy"]
 
 
 # Nome na demo → nome usado na análise. O banco guarda o nome original; a
@@ -38,13 +40,29 @@ def canonical_team(name):
     return TEAM_ALIASES.get(name, name)
 
 
-def classify_buy(equip_value) -> str:
+def is_pistol_round(round_num) -> bool:
+    return int(round_num) in PISTOL_ROUNDS
+
+
+def classify_buy(equip_value, round_num) -> str:
+    """
+    Tipo de compra. Pistol é categoria própria: todos começam com $800, então
+    pelo valor do equipamento ele pareceria eco (ou force), mas é um round
+    equilibrado, e não uma decisão de economizar.
+    """
+    if is_pistol_round(round_num):
+        return "pistol"
     if pd.isna(equip_value) or equip_value < 0:
         return "unknown"
     for limit, label in BUY_THRESHOLDS:
         if equip_value < limit:
             return label
     return "full_buy"
+
+
+def buy_types(df: pd.DataFrame, value_col: str = "equip_value") -> list:
+    """classify_buy linha a linha."""
+    return [classify_buy(v, n) for v, n in zip(df[value_col], df["round_num"])]
 
 
 def demo_key(path) -> str:
