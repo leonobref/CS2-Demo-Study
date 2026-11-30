@@ -134,6 +134,8 @@ def _metrics(y, proba) -> dict:
 def evaluate(df: pd.DataFrame, n_splits: int, group_col: str, n_repeats_perm: int):
     groups = df[group_col]
     n_groups = groups.nunique()
+    if n_groups < 2:
+        raise SystemExit(f"❌ A validação agrupada precisa de ao menos 2 grupos ({group_col}).")
     if n_groups < n_splits:
         log.warning(f"Só {n_groups} grupos — reduzindo para {n_groups} folds")
         n_splits = n_groups
@@ -271,11 +273,19 @@ def main():
                     help="Unidade de agrupamento da validação cruzada")
     ap.add_argument("--perm-repeats", type=int, default=10,
                     help="Repetições da importância por permutação (0 desliga)")
+    ap.add_argument("--allow-constant", action="store_true",
+                    help="Não abortar se houver variáveis constantes no dataset")
     args = ap.parse_args()
 
     if not args.db and not args.csv:
         ap.error("informe o banco ou --csv")
     df = pd.read_csv(args.csv) if args.csv else build_round_dataset(args.db)
+    bad = [c for c in SCENARIOS["full"][0]
+           if c not in df or df[c].nunique(dropna=False) <= 1]
+    if bad and not args.allow_constant:
+        raise SystemExit(f"❌ Variáveis ausentes ou constantes: {bad}\n"
+                         "   Isso costuma indicar falha de extração. Verifique o banco ou use "
+                         "--allow-constant.")
     group_col = "series" if args.group == "series" else "match_id"
 
     out = Path(args.output)

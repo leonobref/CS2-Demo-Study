@@ -36,23 +36,29 @@ python cs2_rules.py --csv datasets/model_rounds.csv --lado CT --output results/r
    (lado do opening kill, tempo até ele, granadas usadas antes dele). Total de kills,
    sobreviventes e motivo da vitória nunca entram: definem o resultado (vazamento).
 2. **Validação agrupada por série.** `StratifiedGroupKFold` mantém todos os rounds de
-   uma mesma série MD3/MD5 no mesmo fold. A série é lida do nome da demo
-   (`faze-vs-vitality-m1-...` → `faze-vs-vitality`); `--group match` agrupa por mapa.
+   uma mesma série MD3/MD5 no mesmo fold. A série é a pasta do confronto
+   (sem pasta, o nome da demo); `--group match` agrupa por mapa.
 3. **Linha de base.** O Dummy mostra o desempenho de quem sempre chuta a classe
    majoritária; os modelos devem ser lidos em relação a ele.
 4. **Importância por permutação** calculada nos folds de teste (não nos de treino).
    Variáveis correlacionadas dividem a importância entre si; leia em conjunto.
 5. **Regras de associação.** Cada round gera duas cestas (T e CT). Regras mais longas
    só são mantidas se ganharem ao menos 2 p.p. de confiança sobre uma regra mais
-   simples. O p-valor ajustado controla falsos positivos entre centenas de regras.
+   simples. O p-valor ajustado considera
+   todos os candidatos testados, não só as regras que passaram nos filtros.
 
-## Pontos para conferir no banco real
+## Como os dados chegam ao modelo
 
-- `economy.money_start` recebe `round_start_equip_value` no extrator (equipamento
-  trazido do round anterior), não o dinheiro em caixa. Por isso a feature econômica
-  principal é `equip_value`.
-- `rounds.t_score`/`ct_score` contam vitórias por lado, não por equipe. O placar por
-  equipe é reconstruído pelo elenco (steam_ids da tabela economy).
-- O lado de quem matou é derivado do lado da vítima naquele round (economy), pois
-  `attacker_steam_id` vem vazio do demoparser2.
-- O log avisa quando um lado tem número de jogadores diferente de 5.
+- `economy.money_start` é o dinheiro em caixa no início do round e `equip_start` o
+  equipamento trazido do round anterior. A feature econômica principal segue sendo
+  `equip_value`.
+- `rounds.t_score`/`ct_score` são o placar da equipe em cada lado **após** o round. O
+  modelo usa o placar **antes** do round, reconstruído pelo elenco.
+- Opening kill: primeira kill em adversário até a decisão do round. Suicídio, queda,
+  C4 e fogo amigo não contam.
+- Molotovs vêm do evento `Inferno` (molotov e incendiária).
+- `t_util_pre`/`ct_util_pre` ficam no CSV, mas fora dos modelos: são somas exatas das
+  quatro granadas.
+- A classificação aborta se houver variável constante (`--allow-constant` ignora).
+- A coluna `robusta` das regras exige p ajustado < 0,05 **e** IC 95% do lift, por
+  bootstrap de séries, acima de 1.
