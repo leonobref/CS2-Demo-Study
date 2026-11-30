@@ -19,18 +19,18 @@ Estrutura do banco:
 
 Uso:
   # SQLite (zero configuração)
-  python cs2_pipeline.py demos/ --db sqlite:///cs2.db
+  python coleta/cs2_pipeline.py demos/ --db sqlite:///cs2.db
 
   # Pasta com tick-rate reduzido (recomendado para datasets grandes)
-  python cs2_pipeline.py demos/ --db sqlite:///cs2.db --tick-rate 8
+  python coleta/cs2_pipeline.py demos/ --db sqlite:///cs2.db --tick-rate 8
 
   # PostgreSQL com workers paralelos
-  python cs2_pipeline.py demos/ \\
+  python coleta/cs2_pipeline.py demos/ \\
       --db postgresql://user:senha@localhost:5432/cs2 \\
       --workers 4 --tick-rate 4
 
   # Só um arquivo
-  python cs2_pipeline.py partida.dem --db sqlite:///cs2.db
+  python coleta/cs2_pipeline.py partida.dem --db sqlite:///cs2.db
 """
 
 import argparse
@@ -46,8 +46,7 @@ from sqlalchemy import ForeignKey, UniqueConstraint
 from sqlalchemy import Integer, SmallInteger, Float, Text
 from tqdm import tqdm
 
-# Módulo de extração (mesmo diretório)
-sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # raiz: cs2_common
 from cs2_common import demo_key
 from cs2_extractors import extract_all
 
@@ -500,9 +499,9 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Exemplos:
-  python cs2_pipeline.py demos/      --db sqlite:///cs2.db
-  python cs2_pipeline.py demo.dem    --db sqlite:///cs2.db --tick-rate 8
-  python cs2_pipeline.py demos/      --db postgresql://u:p@localhost/cs2 --workers 4
+  python coleta/cs2_pipeline.py demos/      --db sqlite:///cs2.db
+  python coleta/cs2_pipeline.py demo.dem    --db sqlite:///cs2.db --tick-rate 8
+  python coleta/cs2_pipeline.py demos/      --db postgresql://u:p@localhost/cs2 --workers 4
         """
     )
     ap.add_argument("input",                           help="Arquivo .dem ou diretório")

@@ -31,8 +31,8 @@ Saídas (pasta --output):
   fig_metricas.png, fig_importancia_<modelo>_<cenario>.png
 
 Uso:
-  python cs2_classification.py cs2.db --output results/classificacao
-  python cs2_classification.py --csv datasets/model_rounds.csv --output results/classificacao
+  python modelagem/cs2_classification.py cs2.db --output results/classificacao
+  python modelagem/cs2_classification.py --csv datasets/model_rounds.csv --output results/classificacao
 """
 
 import argparse

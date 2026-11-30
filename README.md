@@ -9,8 +9,15 @@ demos/*.dem → cs2_pipeline (cs2_extractors) → cs2.db ─┬→ cs2_preparati
                                                                          └→ cs2_rules
 ```
 
-Regras usadas por mais de um módulo (trades, lados, série, amostragem) ficam em
-`cs2_common.py`. A modelagem está descrita em `README_modelagem.md`.
+| Pasta | Conteúdo |
+|---|---|
+| `coleta/` | demos → banco: `cs2_extractors.py`, `cs2_pipeline.py`, `cs2_schema.sql` |
+| `analise/` | features derivadas e gráficos: `cs2_preparation.py`, `cs2_eda.py` |
+| `modelagem/` | datasets, classificação e regras ([README](modelagem/README.md)) |
+| `tests/` | testes automatizados |
+
+`cs2_common.py`, na raiz, reúne as regras usadas por mais de uma pasta (trades, lados,
+série, amostragem). Rode todos os comandos a partir da raiz do projeto.
 
 ## Instalação
 
@@ -27,9 +34,9 @@ O demoparser2 precisa ser 0.42.2: a 0.41.3 não lê parte das demos da BLAST Riv
 ## Execução
 
 ```bash
-python cs2_pipeline.py demos/ --db sqlite:///cs2.db    # --skip-ticks: rápido, sem heatmaps
-python cs2_preparation.py cs2.db
-python cs2_eda.py cs2.db --output plots
+python coleta/cs2_pipeline.py demos/ --db sqlite:///cs2.db    # --skip-ticks: rápido, sem heatmaps
+python analise/cs2_preparation.py cs2.db
+python analise/cs2_eda.py cs2.db --output plots
 ```
 
 Cada confronto deve ficar em uma pasta com `-vs-` no nome; a pasta identifica a
@@ -49,7 +56,7 @@ Bancos de formato antigo são recusados: renomeie e gere outro.
 - Heatmaps e `feat_zones` não incluem o freeze time.
 - `t_killed` = os T foram eliminados (vitória CT).
 
-`cs2_schema.sql` é só referência: quem cria as tabelas é o `cs2_pipeline.py`.
+`coleta/cs2_schema.sql` é só referência: quem cria as tabelas é o `coleta/cs2_pipeline.py`.
 
 ## Testes
 

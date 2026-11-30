@@ -36,8 +36,8 @@ Saídas (pasta --output):
   fig_regras_top.png       melhores regras de vitória por lift
 
 Uso:
-  python cs2_rules.py cs2.db --output results/regras
-  python cs2_rules.py --csv datasets/model_rounds.csv --algoritmo fpgrowth --min-support 0.03
+  python modelagem/cs2_rules.py cs2.db --output results/regras
+  python modelagem/cs2_rules.py --csv datasets/model_rounds.csv --algoritmo fpgrowth --min-support 0.03
 """
 
 import argparse
