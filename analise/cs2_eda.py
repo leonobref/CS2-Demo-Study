@@ -46,7 +46,7 @@ from scipy.ndimage import gaussian_filter
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # raiz: cs2_common
 from cs2_common import (BUY_ORDER, after_freeze, buy_types, canonical_team, fill_kill_teams, is_enemy_kill, live_only,
-                        sample_ticks, snapshot_filter)
+                        sample_ticks, snapshot_filter, team_buys)
 
 warnings.filterwarnings("ignore", category=FutureWarning)
 log = logging.getLogger("cs2_eda")
@@ -378,19 +378,27 @@ def plot_distributions(data: dict, output_dir: Path = None):
         ax.set_title("Equipamento por time")
         ax.legend()
 
-    # 4. (vazio)
-    axes[1, 0].axis("off")
+    # 4. Eliminações por round (adversários, até a decisão do round)
+    ax = axes[1, 0]
+    if not kills.empty and not data["rounds"].empty:
+        live = live_only(kills[is_enemy_kill(kills)], data["rounds"])
+        per_round = (live.groupby(["match_id", "round_num"]).size()
+                     .reindex(pd.MultiIndex.from_frame(data["rounds"][["match_id", "round_num"]]),
+                              fill_value=0))
+        ax.hist(per_round, bins=np.arange(-0.5, 11), color="#7C8FA6", edgecolor="white")
+        ax.axvline(per_round.mean(), color="red", linestyle="--", linewidth=1.2,
+                   label=f"Média {per_round.mean():.1f}")
+        ax.set_xlabel("Eliminações no round")
+        ax.set_ylabel("Rounds")
+        ax.set_title("Eliminações por round")
+        ax.legend(fontsize=8)
 
     # 5. Tipo de compra por time
     ax = axes[1, 1]
     if not econ.empty and "buy_type" in econ.columns and "team_label" in econ.columns:
-        econ_plot = econ[econ["team_label"].isin(["T", "CT"]) &
-                         econ["buy_type"].isin(BUY_ORDER)]
-        # buy_type é por jogador; agrupa por round-time e pega o mais frequente
-        econ_dedup = (econ_plot.groupby(["match_id", "round_num", "team_label"])["buy_type"]
-                               .agg(lambda x: x.mode().iloc[0])
-                               .reset_index())
-        buy_dist = (econ_dedup.groupby(["team_label", "buy_type"]).size()
+        # Compra da equipe pela média do equipamento (mesma regra dos modelos)
+        buys = team_buys(econ[econ["team_label"].isin(["T", "CT"])])
+        buy_dist = (buys.groupby(["team_label", "buy_team"]).size()
                               .unstack(fill_value=0)
                               .reindex(columns=BUY_ORDER, fill_value=0))
         buy_dist.plot(kind="bar", ax=ax, color=[BUY_COLORS[b] for b in BUY_ORDER],
@@ -998,15 +1006,11 @@ def plot_win_rates(data: dict, output_dir: Path = None):
     # 2. Win rate por buy_type
     ax = axes[1]
     if not econ.empty:
-        merged = econ.merge(rounds[["match_id","round_num","winner_team"]],
-                            on=["match_id","round_num"], how="left")
+        # Compra da equipe pela média do equipamento (mesma regra dos modelos)
+        merged = team_buys(econ[econ["team_label"].isin(["T", "CT"])]).merge(
+            rounds[["match_id", "round_num", "winner_team"]], on=["match_id", "round_num"])
         merged["won"] = (merged["team_label"] == merged["winner_team"]).astype(int)
-        # buy_type é por jogador; deduplica para um registro por round-time
-        merged = (merged.groupby(["match_id", "round_num", "team_label"])
-                        .agg(buy_type=("buy_type", lambda x: x.mode().iloc[0]),
-                             won=("won", "first"))
-                        .reset_index())
-        wr_buy = merged.groupby("buy_type")["won"].mean() * 100
+        wr_buy = merged.groupby("buy_team")["won"].mean() * 100
         wr_buy = wr_buy.reindex([o for o in BUY_ORDER if o in wr_buy.index])
         colors = [BUY_COLORS[b] for b in wr_buy.index]
         bars   = ax.bar(range(len(wr_buy)), wr_buy.values,

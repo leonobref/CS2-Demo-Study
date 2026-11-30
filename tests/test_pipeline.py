@@ -134,6 +134,12 @@ class Buy(unittest.TestCase):
         out = M.economy_features(e).set_index("round_num")
         self.assertEqual(out["t_buy_team"].to_dict(), {1: "pistol", 2: "eco"})
 
+    def test_compra_da_equipe_usa_a_media_e_nao_a_moda(self):
+        # 3 jogadores em half e 2 em full: moda = half_buy, média (4.600) = full_buy
+        e = pd.DataFrame([dict(match_id=1, round_num=5, team_label="T", equip_value=v)
+                          for v in (3000, 3000, 3000, 7000, 7000)])
+        self.assertEqual(C.team_buys(e)["buy_team"].tolist(), ["full_buy"])
+
     def test_preparacao_corrige_banco_antigo(self):
         e = pd.DataFrame([dict(match_id=1, round_num=1, steam_id="a", equip_value=800, buy_type="eco")])
         self.assertEqual(Prep.clean_economy(e)["buy_type"].tolist(), ["pistol"])

@@ -65,6 +65,17 @@ def buy_types(df: pd.DataFrame, value_col: str = "equip_value") -> list:
     return [classify_buy(v, n) for v, n in zip(df[value_col], df["round_num"])]
 
 
+def team_buys(economy: pd.DataFrame) -> pd.DataFrame:
+    """
+    Compra da EQUIPE em cada round, pela média do equipamento dos jogadores.
+    Única definição usada por EDA, modelos e regras.
+    """
+    df = (economy.groupby(["match_id", "round_num", "team_label"])["equip_value"]
+          .mean().reset_index(name="equip_mean"))
+    df["buy_team"] = buy_types(df, "equip_mean")
+    return df
+
+
 def demo_key(path) -> str:
     """
     Identificador da demo no banco. Se a pasta é a de um confronto
