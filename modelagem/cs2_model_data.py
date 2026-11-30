@@ -53,8 +53,8 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # raiz: cs2_common
-from cs2_common import (SIDES, TICKRATE, classify_buy, fill_kill_teams, is_enemy_kill,
-                        live_only, series_key, side_lookup)
+from cs2_common import (SIDES, TICKRATE, buy_types, fill_kill_teams, is_enemy_kill,
+                        is_pistol_round, live_only, series_key, side_lookup)
 
 log = logging.getLogger("cs2_model_data")
 
@@ -145,7 +145,7 @@ def economy_features(economy: pd.DataFrame) -> pd.DataFrame:
         defusers=("has_defuser", "sum"),
         n_players=("steam_id", "nunique"),
     ).reset_index()
-    agg["buy_team"] = agg["equip_mean"].apply(classify_buy)
+    agg["buy_team"] = buy_types(agg, "equip_mean")
 
     wide = agg.pivot(index=["match_id", "round_num"], columns="team_label")
     wide.columns = [f"{side.lower()}_{col}" for col, side in wide.columns]
@@ -273,13 +273,15 @@ def opening_features(kills: pd.DataFrame, grenades: pd.DataFrame,
 # =============================================================================
 
 PRE_ROUND_FEATURES = [
-    "round_num", "is_pistol",
+    "round_num",
     "t_score_before", "ct_score_before", "t_won_prev",
     "t_equip_total", "ct_equip_total",
     "t_rifles", "ct_rifles",
     "t_awps", "ct_awps",
     "t_armors", "ct_armors", "t_helmets", "ct_helmets", "ct_defusers",
 ]
+# is_pistol fica no CSV, mas fora dos modelos: equivale à categoria "pistol" de
+# t_buy_team e ct_buy_team.
 PRE_ROUND_CATEGORICAL = ["map_name", "phase", "t_buy_team", "ct_buy_team"]
 
 IN_ROUND_FEATURES = [
@@ -304,7 +306,7 @@ def build_round_dataset(db_path: str) -> pd.DataFrame:
     df = rounds.merge(t["matches"], on="match_id", how="left")
     df["series"] = df["demo_file"].apply(series_key)
     df["t_win"] = (df["winner_team"] == "T").astype(int)
-    df["is_pistol"] = df["round_num"].isin([1, 13]).astype(int)
+    df["is_pistol"] = df["round_num"].map(is_pistol_round).astype(int)
     df["phase"] = df["round_num"].apply(round_phase)
 
     df = df.merge(economy_features(economy), on=["match_id", "round_num"], how="left")
@@ -330,7 +332,7 @@ def build_round_dataset(db_path: str) -> pd.DataFrame:
         log.warning(f"  ⚠ Variáveis constantes (provável falha de extração): {constant}")
 
     keep = (["match_id", "series", "map_name", "round_num", "phase", "winner_team",
-             "win_reason_label", "t_win", "t_buy_team", "ct_buy_team", "opening_side"]
+             "win_reason_label", "t_win", "is_pistol", "t_buy_team", "ct_buy_team", "opening_side"]
             + [c for c in PRE_ROUND_FEATURES + IN_ROUND_FEATURES + DIFF_COLUMNS
                if c not in ("round_num",)])
     keep = list(dict.fromkeys(c for c in keep if c in df.columns))

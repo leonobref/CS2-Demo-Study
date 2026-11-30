@@ -45,7 +45,7 @@ from scipy import stats
 from scipy.ndimage import gaussian_filter
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # raiz: cs2_common
-from cs2_common import (after_freeze, canonical_team, fill_kill_teams, is_enemy_kill, live_only,
+from cs2_common import (BUY_ORDER, after_freeze, buy_types, canonical_team, fill_kill_teams, is_enemy_kill, live_only,
                         sample_ticks, snapshot_filter)
 
 warnings.filterwarnings("ignore", category=FutureWarning)
@@ -60,6 +60,10 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(me
 PALETTE = {"T": "#E8543A", "CT": "#4A90D9", "neutral": "#7C8FA6"}
 T_COLOR  = PALETTE["T"]
 CT_COLOR = PALETTE["CT"]
+BUY_COLORS = {"pistol": "#9B6BB3", "eco": "#E87D3A", "force_buy": "#E8C13A",
+              "half_buy": "#4A90D9", "full_buy": "#5BA85C"}
+BUY_LABELS = {"pistol": "Pistol", "eco": "Eco", "force_buy": "Force",
+              "half_buy": "Half", "full_buy": "Full"}
 
 def _setup_style():
     sns.set_theme(style="whitegrid", context="paper", font_scale=1.15)
@@ -249,6 +253,7 @@ def load_db(db_path: str, match_id: int = None) -> dict:
         where = f" WHERE {' AND '.join(cond)}" if cond else ""
         data[t] = pd.read_sql(f"SELECT * FROM {t}{where}", con)
     con.close()
+    data["economy"]["buy_type"] = buy_types(data["economy"])
     data["kills"] = fill_kill_teams(data["kills"], data["economy"])
     return data
 
@@ -379,8 +384,6 @@ def plot_distributions(data: dict, output_dir: Path = None):
     # 5. Tipo de compra por time
     ax = axes[1, 1]
     if not econ.empty and "buy_type" in econ.columns and "team_label" in econ.columns:
-        BUY_ORDER   = ["eco", "force_buy", "half_buy", "full_buy"]
-        BUY_COLORS  = ["#7C8FA6", "#E8543A", "#4A90D9", "#5BA85C"]
         econ_plot = econ[econ["team_label"].isin(["T", "CT"]) &
                          econ["buy_type"].isin(BUY_ORDER)]
         # buy_type é por jogador; agrupa por round-time e pega o mais frequente
@@ -390,7 +393,7 @@ def plot_distributions(data: dict, output_dir: Path = None):
         buy_dist = (econ_dedup.groupby(["team_label", "buy_type"]).size()
                               .unstack(fill_value=0)
                               .reindex(columns=BUY_ORDER, fill_value=0))
-        buy_dist.plot(kind="bar", ax=ax, color=BUY_COLORS,
+        buy_dist.plot(kind="bar", ax=ax, color=[BUY_COLORS[b] for b in BUY_ORDER],
                       edgecolor="white", width=0.7)
         ax.set_xlabel("Time")
         ax.set_ylabel("Rounds")
@@ -451,16 +454,15 @@ def plot_boxplots(data: dict, output_dir: Path = None, db_path: str = None, matc
     # 2. Equip_value por buy_type
     ax = axes[1]
     if not econ.empty and "equip_value" in econ.columns and "buy_type" in econ.columns:
-        order = ["eco", "force_buy", "half_buy", "full_buy"]
-        colors = ["#E87D3A", "#E8C13A", "#4A90D9", "#5BA85C"]
+        order = BUY_ORDER
         sns.boxplot(data=econ, x="buy_type", y="equip_value",
-                    hue="buy_type", hue_order=order, legend=False, order=order, palette=dict(zip(order, colors)),
+                    hue="buy_type", hue_order=order, legend=False, order=order, palette=BUY_COLORS,
                     ax=ax, width=0.5, fliersize=2, linewidth=0.8)
         ax.set_xlabel("Tipo de compra")
         ax.set_ylabel("Valor do equipamento ($)")
         ax.set_title("Equipamento por tipo de compra")
         ax.set_xticks(range(len(order)))
-        ax.set_xticklabels(["Eco","Force","Half","Full"], rotation=0)
+        ax.set_xticklabels([BUY_LABELS[b] for b in order], rotation=0)
 
     # 3. HP médio por time ao longo dos rounds — aggregated in SQL
     ax = axes[2]
@@ -1005,17 +1007,15 @@ def plot_win_rates(data: dict, output_dir: Path = None):
                              won=("won", "first"))
                         .reset_index())
         wr_buy = merged.groupby("buy_type")["won"].mean() * 100
-        order  = ["eco","force_buy","half_buy","full_buy"]
-        wr_buy = wr_buy.reindex([o for o in order if o in wr_buy.index])
-        colors = ["#E87D3A","#E8C13A","#4A90D9","#5BA85C"]
+        wr_buy = wr_buy.reindex([o for o in BUY_ORDER if o in wr_buy.index])
+        colors = [BUY_COLORS[b] for b in wr_buy.index]
         bars   = ax.bar(range(len(wr_buy)), wr_buy.values,
-                        color=colors[:len(wr_buy)], edgecolor="white", width=0.5)
+                        color=colors, edgecolor="white", width=0.5)
         for bar, val in zip(bars, wr_buy.values):
             ax.text(bar.get_x()+bar.get_width()/2, bar.get_height()+1,
                     f"{val:.0f}%", ha="center", fontsize=10, fontweight="500")
         ax.set_xticks(range(len(wr_buy)))
-        short = {"eco": "Eco", "force_buy": "Force", "half_buy": "Half", "full_buy": "Full"}
-        ax.set_xticklabels([short[b] for b in wr_buy.index], rotation=0)
+        ax.set_xticklabels([BUY_LABELS[b] for b in wr_buy.index], rotation=0)
         ax.set_ylim(0, 100)
         ax.set_ylabel("Win rate (%)")
         ax.set_title("Win rate por tipo de compra")

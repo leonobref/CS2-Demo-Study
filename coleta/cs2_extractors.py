@@ -20,7 +20,7 @@ import pandas as pd
 from demoparser2 import DemoParser
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # raiz: cs2_common
-from cs2_common import TEAM_NUM, TICKRATE, classify_buy
+from cs2_common import TEAM_NUM, TICKRATE, buy_types
 
 log = logging.getLogger("cs2_extractors")
 
@@ -313,6 +313,7 @@ def extract_economy(snap: pd.DataFrame, rounds: pd.DataFrame) -> pd.DataFrame:
     def flag(name):
         return (pd.to_numeric(s[name]).fillna(0) > 0).astype(int)
 
+    s["equip_value"] = s["current_equip_value"]
     df = pd.DataFrame({
         "steam_id": s["steam_id"],
         "player_name": s["name"],
@@ -321,8 +322,8 @@ def extract_economy(snap: pd.DataFrame, rounds: pd.DataFrame) -> pd.DataFrame:
         "money_start": s["start_balance"],
         "money_spent": s["cash_spent_this_round"],
         "equip_start": s["round_start_equip_value"],
-        "equip_value": s["current_equip_value"],
-        "buy_type": s["current_equip_value"].map(classify_buy),
+        "equip_value": s["equip_value"],
+        "buy_type": buy_types(s),
         "has_rifle": [int(bool(RIFLES & i)) for i in inv],
         "has_awp": [int("AWP" in i) for i in inv],
         "has_armor": flag("armor_value"),
