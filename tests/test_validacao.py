@@ -104,6 +104,27 @@ class AnalisesComplementares(unittest.TestCase):
         self.assertTrue(np.isnan(t.loc[("T", "eco", "eco"), "n"]))     # sem rounds = NA, não 0%
 
 
+class Etapa5(unittest.TestCase):
+    def test_amostra_do_benchmark(self):
+        import cs2_benchmark as Bm
+        man = pd.DataFrame({"demo_file": list("abcdefg"), "bytes": [5, 1, 7, 3, 2, 6, 4],
+                            "round_count": [24, 13, 36, 30, 22, 27, 19]})
+        s = Bm.pick_sample(man).set_index("perfil")["demo_file"]
+        self.assertEqual((s["menor"], s["maior"]), ("b", "c"))
+        self.assertIn(s["prorrogacao"], {"c", "d", "f"})          # mais de 24 rounds
+        self.assertEqual(Bm.parse_peak("x\nPEAK_MB=12.5\n"), 12.5)
+
+    def test_janela_de_granadas_so_usa_rounds_em_andamento(self):
+        import cs2_granadas_janela as G
+        rounds = pd.DataFrame([dict(match_id=1, round_num=1, tick_freeze_end=0, tick_round_end=64 * 5),
+                               dict(match_id=1, round_num=2, tick_freeze_end=0, tick_round_end=64 * 60)])
+        g = pd.DataFrame([dict(match_id=1, round_num=2, tick=t, side="T", grenade_type="SmokeGrenade",
+                               tick_freeze_end=0) for t in (64 * 3, 64 * 15)])
+        f = G.window_features(g, rounds, 10).set_index("round_num")
+        self.assertEqual(list(f.index), [2])                  # round 1 já tinha acabado
+        self.assertEqual(f.loc[2, "t_smokes_janela"], 1)      # a fumaça de 15 s fica fora
+
+
 @unittest.skipUnless(DB.exists(), "cs2.db ausente")
 class BancoReal(unittest.TestCase):
     @classmethod

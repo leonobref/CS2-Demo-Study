@@ -34,7 +34,10 @@ python modelagem/cs2_complementos.py --csv datasets/model_rounds.csv --output re
 # 5. Matrizes de confronto econômico, sensibilidade dos cortes, comprado × trazido (~10 s)
 python analise/cs2_economia.py --db cs2.db --csv datasets/model_rounds.csv --output results/economia
 
-# 6. Regras de associação
+# 6. Granadas em janelas fixas de 10, 20 e 30 s (~15 s)
+python modelagem/cs2_granadas_janela.py --db cs2.db --csv datasets/model_rounds.csv --output results/granadas_janela
+
+# 7. Regras de associação
 python modelagem/cs2_rules.py --csv datasets/model_rounds.csv --output results/regras
 python modelagem/cs2_rules.py --csv datasets/model_rounds.csv --lado T  --output results/regras_T
 python modelagem/cs2_rules.py --csv datasets/model_rounds.csv --lado CT --output results/regras_CT
