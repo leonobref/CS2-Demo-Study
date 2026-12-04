@@ -45,7 +45,8 @@ from scipy import stats
 from scipy.ndimage import gaussian_filter
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # raiz: cs2_common
-from cs2_common import (BUY_ORDER, after_freeze, buy_types, canonical_team, fill_kill_teams, is_enemy_kill, live_only,
+from cs2_common import (BUY_ORDER, after_freeze, buy_types, canonical_team, fill_kill_teams,
+                        fix_overtime_money, is_enemy_kill, live_only,
                         sample_ticks, snapshot_filter, team_buys)
 
 warnings.filterwarnings("ignore", category=FutureWarning)
@@ -252,6 +253,7 @@ def load_db(db_path: str, match_id: int = None) -> dict:
             cond.append("round_num > 0")      # fora: warmup, faca, reinícios
         where = f" WHERE {' AND '.join(cond)}" if cond else ""
         data[t] = pd.read_sql(f"SELECT * FROM {t}{where}", con)
+    data["economy"] = fix_overtime_money(data["economy"], con)
     con.close()
     data["economy"]["buy_type"] = buy_types(data["economy"])
     data["kills"] = fill_kill_teams(data["kills"], data["economy"])

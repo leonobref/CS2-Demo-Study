@@ -66,7 +66,7 @@ SNAPSHOT_PROPS = [
     "team_num", "team_clan_name", "total_rounds_played", "team_rounds_total",
     "inventory", "armor_value", "has_helmet", "has_defuser",
     "current_equip_value", "round_start_equip_value",
-    "start_balance", "cash_spent_this_round",
+    "start_balance", "balance", "cash_spent_this_round",
 ]
 
 
@@ -319,7 +319,8 @@ def extract_economy(snap: pd.DataFrame, rounds: pd.DataFrame) -> pd.DataFrame:
         "player_name": s["name"],
         "round_num": s["round_num"],
         "team_label": s["side"],
-        "money_start": s["start_balance"],
+        # start_balance vem antes da recarga da prorrogação; saldo + gasto, não
+        "money_start": s["balance"] + s["cash_spent_this_round"],
         "money_spent": s["cash_spent_this_round"],
         "equip_start": s["round_start_equip_value"],
         "equip_value": s["equip_value"],
