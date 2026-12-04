@@ -53,7 +53,8 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # raiz: cs2_common
-from cs2_common import (SIDES, TICKRATE, canonical_team, fill_kill_teams, is_enemy_kill,
+from cs2_common import (SIDES, TICKRATE, canonical_team, fill_kill_teams, fix_overtime_money,
+                        is_enemy_kill,
                         is_pistol_round, live_only, series_key, side_lookup, team_buys)
 
 log = logging.getLogger("cs2_model_data")
@@ -88,7 +89,7 @@ def load_tables(db_path: str) -> dict:
             """),
             "economy": _read(conn, """
                 SELECT match_id, round_num, steam_id, team_label,
-                       money_start, equip_start, equip_value, buy_type,
+                       money_start, money_spent, equip_start, equip_value, buy_type,
                        has_rifle, has_awp, has_armor, has_helmet, has_defuser
                 FROM economy
                 WHERE round_num > 0 AND team_label IN ('T', 'CT')
@@ -106,6 +107,7 @@ def load_tables(db_path: str) -> dict:
                 WHERE round_num > 0
             """),
         }
+        t["economy"] = fix_overtime_money(t["economy"], conn)
     finally:
         conn.close()
 
@@ -215,7 +217,8 @@ def opening_features(kills: pd.DataFrame, grenades: pd.DataFrame,
                      rounds: pd.DataFrame, economy: pd.DataFrame) -> pd.DataFrame:
     sides = side_lookup(economy)
     k = fill_kill_teams(kills, economy)
-    k = live_only(k[is_enemy_kill(k)], rounds).sort_values("tick")
+    # Ordenação estável: kills no mesmo tick ficam na ordem dos eventos da demo
+    k = live_only(k[is_enemy_kill(k)], rounds).sort_values("tick", kind="stable")
     k["killer_side"] = k["attacker_team"]
     first = k.groupby(["match_id", "round_num"]).head(1)
 
@@ -225,12 +228,17 @@ def opening_features(kills: pd.DataFrame, grenades: pd.DataFrame,
     op = rounds[["match_id", "round_num", "tick_freeze_end", "tick_round_end"]].merge(
         op, on=["match_id", "round_num"], how="left")
 
+    # 1 = TR fez a abertura, 0 = CT. Round sem eliminação em adversário (todos
+    # decididos pela bomba) fica em 0,5: nenhum lado abriu vantagem numérica.
+    # Imputar a mediana (0) diria, sem base, que o CT abriu.
     op["opening_t"] = (op["opening_side"] == "T").astype(float)
-    op.loc[op["opening_side"].isna(), "opening_t"] = np.nan
+    op.loc[op["opening_side"].isna(), "opening_t"] = 0.5
     op["opening_awp"] = op["opening_weapon"].fillna("").str.lower().str.contains("awp").astype(int)
     op["time_to_opening_s"] = (op["opening_tick"] - op["tick_freeze_end"]) / TICKRATE
 
-    # --- Granadas lançadas antes do opening kill (ou no round todo, se não houve kill)
+    # --- Granadas DETONADAS até o opening kill. Sem opening kill, a contagem fica
+    # indefinida (NaN, imputada dentro de cada partição): contar até o fim do
+    # round usaria informação posterior ao corte dos demais rounds.
     g = grenades.copy()
     g = g.merge(sides.rename(columns={"steam_id": "thrower_steam_id",
                                       "team_label": "thrower_side"}),
@@ -241,8 +249,7 @@ def opening_features(kills: pd.DataFrame, grenades: pd.DataFrame,
 
     g = g.merge(op[["match_id", "round_num", "tick_freeze_end", "opening_tick", "tick_round_end"]],
                 on=["match_id", "round_num"], how="inner")
-    limit = g["opening_tick"].fillna(g["tick_round_end"])
-    g = g[(g["tick"] <= limit)]
+    g = g[g["opening_tick"].notna() & (g["tick"] <= g["opening_tick"])]
     # Granadas lançadas antes do freeze_end não existem no jogo; o filtro protege
     # contra atribuição de round imprecisa
     g = g[g["tick_freeze_end"].isna() | (g["tick"] >= g["tick_freeze_end"])]
@@ -261,8 +268,10 @@ def opening_features(kills: pd.DataFrame, grenades: pd.DataFrame,
             c = f"{side}_{gcol}_pre"
             if c not in out:
                 out[c] = 0
-            out[c] = out[c].fillna(0).astype(int)
-        out[f"{side}_util_pre"] = out[[f"{side}_{gc}_pre" for gc in GRENADE_COLS.values()]].sum(axis=1)
+            out[c] = out[c].fillna(0).astype(float)
+            out.loc[out["opening_side"].isna(), c] = np.nan
+        out[f"{side}_util_pre"] = out[[f"{side}_{gc}_pre" for gc in GRENADE_COLS.values()]].sum(
+            axis=1, min_count=1)   # indefinida se as contagens forem
     out["diff_util_pre"] = out["t_util_pre"] - out["ct_util_pre"]
     return out
 

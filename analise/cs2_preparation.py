@@ -34,8 +34,8 @@ import pandas as pd
 from scipy import stats
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # raiz: cs2_common
-from cs2_common import (after_freeze, buy_types, fill_kill_teams, is_enemy_kill, live_only, mark_trades,
-                        sample_ticks)
+from cs2_common import (after_freeze, buy_types, fill_kill_teams, fix_overtime_money, is_enemy_kill,
+                        live_only, mark_trades, sample_ticks)
 
 log = logging.getLogger("cs2_prep")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s",
@@ -66,6 +66,7 @@ def load_raw(db_path: str) -> dict:
         log.info(f"  ✅ {name:<12} {len(df):>10,} linhas | {len(df.columns)} colunas")
         data[name] = df
 
+    data["economy"] = fix_overtime_money(data["economy"], con)
     con.close()
     return data
 
@@ -276,7 +277,9 @@ def feature_grenade_success(grenades: pd.DataFrame, kills: pd.DataFrame) -> pd.D
         total     = ("_gidx",      "count"),
         effective = ("_effective", "sum"),
     ).reset_index()
-    result["success_rate"] = (result["effective"] / result["total"].replace(0, 1)).round(3)
+    # Proporção de granadas seguidas de kill da equipe em até 5 s: associação
+    # temporal, não prova de que a granada causou a kill
+    result["taxa_kill_proxima"] = (result["effective"] / result["total"].replace(0, 1)).round(3)
 
     log.info(f"  ✅ feature_grenade_success: {len(result)} linhas")
     return result
@@ -537,7 +540,8 @@ def build_features(data: dict, db_path: str = None) -> dict:
     economy  = data.get("economy",  pd.DataFrame())
     rounds   = data.get("rounds",   pd.DataFrame())
 
-    kills = mark_trades(fill_kill_teams(kills, economy))
+    # Só até a decisão do round: exit kills não contam para KDR, KAST e sequências
+    kills = live_only(mark_trades(fill_kill_teams(kills, economy)), rounds)
 
     # Sample ticks from DB for positioning zones — never load the full table
     ticks = pd.DataFrame()

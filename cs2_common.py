@@ -76,6 +76,48 @@ def team_buys(economy: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def is_overtime_start(round_num) -> bool:
+    """Primeiro round de cada prorrogação (MR3: 25, 31, 37, ...), quando o dinheiro é recarregado."""
+    n = int(round_num)
+    return n >= 25 and (n - 25) % 6 == 0
+
+
+def fix_overtime_money(economy: pd.DataFrame, con: sqlite3.Connection) -> pd.DataFrame:
+    """
+    Corrige economy.money_start no primeiro round de cada prorrogação.
+
+    Nesses rounds, o start_balance da demo traz o saldo de ANTES da recarga da
+    prorrogação (o gasto chega a superar o caixa). O caixa real é o saldo no fim
+    do freeze time mais o que foi gasto no round. O saldo vem do último snapshot
+    de player_ticks até o fim do freeze (no máximo 7 ticks antes, com tick-rate 8).
+    Bancos sem player_ticks ficam como estão. Não altera o banco.
+    """
+    if economy.empty or "money_start" not in economy:
+        return economy
+    mask = economy["round_num"].map(is_overtime_start)
+    if not mask.any():
+        return economy
+    rows = economy.loc[mask, ["match_id", "round_num"]].drop_duplicates()
+    found = []
+    for match_id, round_num in rows.itertuples(index=False):
+        found.append(pd.read_sql(
+            "SELECT pt.match_id, pt.round_num, pt.steam_id, pt.money FROM player_ticks pt "
+            "WHERE pt.match_id = ? AND pt.round_num = ? AND pt.tick = ("
+            "  SELECT MAX(p2.tick) FROM player_ticks p2 JOIN rounds r "
+            "  ON r.match_id = p2.match_id AND r.round_num = p2.round_num "
+            "  WHERE p2.match_id = pt.match_id AND p2.round_num = pt.round_num "
+            "  AND p2.steam_id = pt.steam_id AND p2.tick <= r.tick_freeze_end)",
+            con, params=(int(match_id), int(round_num))))
+    bal = pd.concat(found, ignore_index=True) if found else pd.DataFrame()
+    if bal.empty:
+        return economy
+    economy = economy.copy()
+    key = ["match_id", "round_num", "steam_id"]
+    m = economy.loc[mask, key + ["money_spent"]].reset_index().merge(bal, on=key, how="inner")
+    economy.loc[m["index"], "money_start"] = (m["money"] + m["money_spent"]).to_numpy()
+    return economy
+
+
 def demo_key(path) -> str:
     """
     Identificador da demo no banco. Se a pasta é a de um confronto

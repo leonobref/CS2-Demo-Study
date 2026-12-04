@@ -108,6 +108,39 @@ class Features(unittest.TestCase):
         self.assertEqual(out["opening_side"].iloc[0], "CT")
         self.assertEqual(out["t_molotovs_pre"].iloc[0], 1)   # Inferno = molotov
 
+    def test_round_sem_abertura_nao_usa_o_futuro(self):
+        eco = pd.DataFrame(columns=["match_id", "round_num", "steam_id", "team_label"])
+        gr = pd.DataFrame([dict(match_id=1, round_num=1, tick=900, thrower_steam_id="A",
+                                thrower_team="T", grenade_type="SmokeGrenade")])
+        sem_kill = kills((1, "Z", "CT", "Z", "CT"))            # só suicídio
+        out = M.opening_features(sem_kill, gr, ROUND, eco)
+        self.assertEqual(out["opening_t"].iloc[0], 0.5)       # nenhum lado abriu
+        self.assertTrue(np.isnan(out["t_smokes_pre"].iloc[0]))  # não conta até o fim do round
+
+    def test_kdr_e_kast_ignoram_exit_kills(self):
+        k = C.mark_trades(kills((10, "A", "T", "B", "CT"), (1200, "A", "T", "C", "CT")))
+        k = C.live_only(k, ROUND).assign(headshot=0, penetrated=0, noscope=0, thrusmoke=0,
+                                         distance=1.0)
+        self.assertEqual(Prep.feature_kdr(k).set_index("steam_id").loc["A", "kills"], 1)
+
+    def test_primeiro_round_da_prorrogacao(self):
+        self.assertEqual([n for n in range(1, 44) if C.is_overtime_start(n)], [25, 31, 37, 43])
+
+    def test_caixa_da_prorrogacao_vem_do_saldo(self):
+        con = sqlite3.connect(":memory:")
+        pd.DataFrame([dict(match_id=1, round_num=25, tick_freeze_end=100)]).to_sql("rounds", con, index=False)
+        pd.DataFrame([dict(match_id=1, round_num=25, steam_id="1", tick=t, money=m)
+                      for t, m in ((88, 12500), (96, 7000), (104, 7000))]
+                     ).to_sql("player_ticks", con, index=False)
+        e = pd.DataFrame([dict(match_id=1, round_num=25, steam_id="1", money_start=3540,
+                               money_spent=5500),
+                          dict(match_id=1, round_num=24, steam_id="1", money_start=5000,
+                               money_spent=4000)])
+        out = C.fix_overtime_money(e, con).set_index("round_num")["money_start"]
+        con.close()
+        self.assertEqual(out[25], 7000 + 5500)   # saldo no fim do freeze + gasto
+        self.assertEqual(out[24], 5000)          # outros rounds não mudam
+
     def test_soma_de_utilidade_nao_entra_no_modelo(self):
         self.assertFalse({"t_util_pre", "ct_util_pre"} & set(M.IN_ROUND_FEATURES))
 

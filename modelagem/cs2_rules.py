@@ -114,7 +114,8 @@ def side_to_items(r: pd.Series, econ_gap: float) -> list:
     # Utilidade antes do opening kill
     items.append(f"smokes_pre={_bin(r['smokes_pre'], [0, 2], ['0', '1-2', '3+'])}")
     items.append(f"flashes_pre={_bin(r['flashes_pre'], [0, 2], ['0', '1-2', '3+'])}")
-    items.append("molotov_pre=sim" if r["molotovs_pre"] > 0 else "molotov_pre=nao")
+    if pd.notna(r["molotovs_pre"]):   # NaN = round sem primeira eliminação
+        items.append("molotov_pre=sim" if r["molotovs_pre"] > 0 else "molotov_pre=nao")
     if pd.notna(r["util_pre"]) and pd.notna(r["util_pre_opp"]):
         du = r["util_pre"] - r["util_pre_opp"]
         items.append("utilidade_vs_adv=mais" if du >= 2
