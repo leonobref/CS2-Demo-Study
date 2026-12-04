@@ -255,5 +255,5 @@ Apêndice A: tabela de chaves primárias, estrangeiras e restrições UNIQUE, no
 ### 4.4 Ainda pendente
 
 - Itens da Seção 3.1 (autor/orientador).
-- Conferir os dados bibliográficos das referências escritas de memória na etapa 3 (Naeini et al. 2015; Cox 1958; Fisher et al. 2019).
+- ~~Conferir as referências da etapa 3~~: conferidas em 04/12/2026 (Naeini et al. 2015 e Cox 1958 no Crossref, com DOI acrescentado; Fisher, Rudin e Dominici 2019 na página oficial da JMLR).
 - Etapa 5 (opcionais): P2-03 benchmark, P2-06 posicionamento/granadas por janela; P2-01 e P2-02 cronológica bloqueados por falta de dados externos.
