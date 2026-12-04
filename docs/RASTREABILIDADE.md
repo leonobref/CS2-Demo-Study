@@ -14,9 +14,12 @@ python modelagem/cs2_classification.py --csv datasets/model_rounds.csv --output 
 python modelagem/cs2_robustness.py --csv datasets/model_rounds.csv --output results/robustez
 python modelagem/cs2_complementos.py --csv datasets/model_rounds.csv --output results/complementos
 python analise/cs2_economia.py --db cs2.db --csv datasets/model_rounds.csv --output results/economia
+python modelagem/cs2_granadas_janela.py --db cs2.db --csv datasets/model_rounds.csv
+python coleta/cs2_benchmark.py --workdir <pasta temporária>   # opcional, reprocessa 4 demos
+python analise/cs2_posicionamento.py --db cs2.db              # opcional, figuras fora do texto
 python modelagem/cs2_rules.py --csv datasets/model_rounds.csv --lado T  --output results/regras_T
 python modelagem/cs2_rules.py --csv datasets/model_rounds.csv --lado CT --output results/regras_CT
-python -m unittest discover tests                                       # 48 testes
+python -m unittest discover tests                                       # 50 testes
 ```
 
 Ambiente: Python 3.12, versões fixadas em `requirements.txt`. Sementes: 42 em todas as partições, modelos e *bootstraps*.
@@ -33,6 +36,7 @@ Ambiente: Python 3.12, versões fixadas em `requirements.txt`. Sementes: 42 em t
 | Elemento | Script | Arquivo |
 |---|---|---|
 | Distribuição dos mapas e rounds; registros por tabela | consulta direta ao `cs2.db` | — |
+| Desempenho da extração (`tab:desempenho`) | `coleta/cs2_benchmark.py` | `results/benchmark/benchmark_resumo.csv`, `ambiente.csv` |
 | Verificações de integridade (`tab:integridade`) | `tests/test_validacao.py` (classe `BancoReal`); números em `docs/AUDITORIA_TCC.md`, Seção 5 | — |
 | Registros por tabela de *features* | `analise/cs2_preparation.py` | tabelas `feat_*` do `cs2.db` |
 | Histogramas (`fig:histogramas`) | `analise/cs2_eda.py` | `plots/01_histogramas.png` |
@@ -50,6 +54,7 @@ Ambiente: Python 3.12, versões fixadas em `requirements.txt`. Sementes: 42 em t
 | ROC e calibração (`fig:roc`) | `modelagem/cs2_robustness.py` | `fig_roc_calibracao.png`, `desempenho_agrupado.csv`, `matriz_confusao.csv` |
 | Desempenho por classe e limiar (texto) | `modelagem/cs2_complementos.py` | `results/complementos/desempenho_por_classe.csv`, `desempenho_por_limiar.csv` |
 | Ablação (`tab:ablacao`) | `modelagem/cs2_robustness.py` | `results/robustez/ablacao.csv` |
+| Granadas em janelas fixas (texto) | `modelagem/cs2_granadas_janela.py` | `results/granadas_janela/granadas_janela.csv` |
 | Importância por grupo (`tab:grupos`) | `modelagem/cs2_robustness.py` | `results/robustez/permutacao_grupos.csv` |
 | Pistol × demais rounds; por equipe (texto) | `modelagem/cs2_robustness.py` | `por_tipo_round.csv`, `por_equipe.csv` |
 | Por campeonato (`tab:eventos`) | `modelagem/cs2_complementos.py` | `results/complementos/validacao_por_evento.csv` |

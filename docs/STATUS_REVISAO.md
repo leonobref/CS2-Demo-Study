@@ -257,3 +257,19 @@ Apêndice A: tabela de chaves primárias, estrangeiras e restrições UNIQUE, no
 - Itens da Seção 3.1 (autor/orientador).
 - ~~Conferir as referências da etapa 3~~: conferidas em 04/12/2026 (Naeini et al. 2015 e Cox 1958 no Crossref, com DOI acrescentado; Fisher, Rudin e Dominici 2019 na página oficial da JMLR).
 - Etapa 5 (opcionais): P2-03 benchmark, P2-06 posicionamento/granadas por janela; P2-01 e P2-02 cronológica bloqueados por falta de dados externos.
+
+---
+
+## 5. Etapa 5 — opcionais
+
+Concluída em 04/12/2026 no que é possível sem dados externos. Monografia: **78 páginas, sem erros, sem referências indefinidas, sem caixas largas demais**. Testes: **50**, todos passando.
+
+| ID | Estado | Script | Resultado |
+|---|---|---|---|
+| P2-03 | CONCLUÍDO | `coleta/cs2_benchmark.py` → `results/benchmark/` | Amostra de 4 demos fixada pelo tamanho (menor, mediana, maior, com prorrogação), banco temporário fora do projeto, processo separado. Com tick-rate 8: 5,3 s (186 MB, 13 rounds) a 13,0 s (559 MB, 36 rounds) por demo; variação ≤ 0,1 s em 3 repetições; pico de memória 1,0 a 2,5 GB, proporcional ao arquivo e não à taxa; segunda execução ≈ 0,8 s (demo pulada). Na maior demo, tick-rate 4 → 32: banco 162 → 20 MB, tempo 17,8 → 9,1 s. Ambiente: Windows 11, AMD com 16 núcleos lógicos, 31 GB, Python 3.12.16. **Correção durante a execução:** a primeira medição de memória (5 MB) estava errada, porque o `python.exe` do venv no Windows é um lançador; o processo filho passou a medir o próprio pico. |
+| P2-06 (granadas) | CONCLUÍDO | `modelagem/cs2_granadas_janela.py` → `results/granadas_janela/` | Janelas fixas de 10, 20 e 30 s, sem a primeira eliminação, nos rounds ainda em andamento: ganho de AUC sobre o pré-round de +0,001 [−0,007; +0,008], −0,007 [−0,013; −0,001] e −0,002 [−0,011; +0,006]. A ausência de ganho das granadas não depende do corte na abertura. |
+| P2-06 (posicionamento) | CONCLUÍDO, **fora do texto** | `analise/cs2_posicionamento.py` → `results/posicionamento/` | FURIA × Vitality no Mirage, por lado, janelas 0–15, 15–30 e 30–60 s; densidade normalizada pela exposição e escala comum. 51 a 72 rounds por painel (6 mapas por equipe). As figuras não foram incluídas na monografia: a leitura tática por regiões do mapa fica com o autor. |
+| P2-01 | BLOQUEADO | — | Sem demos independentes (as do TCC 1 não estão no computador). Protocolo a congelar: `t_equip_total`, `ct_equip_total`, `opening_t`; logística `C = 1` com padronização; AUC e Brier com IC por série. |
+| P2-02 (cronológica) | BLOQUEADO | — | As datas das séries não estão no banco; o manifesto tem a coluna `data_partida` para o autor preencher a partir do HLTV. |
+
+Texto: método do benchmark (seção 4.5.2) e das janelas de granadas (lista das análises complementares); tabela de desempenho e parágrafo na seção de coleta; parágrafo das janelas de granadas nas análises complementares.
