@@ -223,3 +223,37 @@ Feito só o que não depende de decisão do autor. Compilação local (MiKTeX, p
 | Figura do pipeline | A seta da EDA ainda sai de `feat_*`; corrigir `figuras/fontes/pipeline.tex` e gerar o PDF (agora há LaTeX local) |
 
 Etapa 4 (literatura: P1-05; reprodutibilidade: P2-05; esquema: P2-04) segue pendente.
+
+---
+
+## 4. Etapa 4 — literatura, esquema e reprodutibilidade
+
+Concluída em 03/12/2026. Compilação: **76 páginas, sem erros, sem referências ou citações indefinidas, sem caixas largas demais**.
+
+### 4.1 P1-05 — trabalhos relacionados (fontes verificadas no navegador)
+
+| Fonte | O que foi lido | Uso no texto |
+|---|---|---|
+| Awpy 3.3.1 (GitHub, README oficial) | Lê demos do **CS2** com analisador próprio em Rust; entrega rounds, kills, dano, granadas, compras, estatísticas (KAST, ADR), classificação de compra e probabilidade de vitória | Corrige a afirmação de que o formato do CS2 é "incompatível com as ferramentas do CS:GO"; reposiciona a contribuição (banco relacional incremental + estudo de modelagem, não a leitura das demos) |
+| Čech (2026), monografia de bacharelado, VŠE Praga | Resumo completo | Probabilidade de vitória ao longo do round no CS2 (XGBoost ≈ rede neural, acurácia ≈ 78%; SHAP: vivos, vida, equipamento) |
+| Rocha (2026), TCC, UFSCar | Resumo completo | Previsão antes da partida no CS2; regressão logística L2, ROC-AUC 0,683 em validação temporal |
+| Jing et al. (2025), *Int. J. Sports Sci. & Coaching* 21(5):3298–3314, DOI 10.1177/17479541251388864 | Resumo e metadados via Crossref (a página da editora exige verificação anti-robô) | Desempenho individual de jogadores de CS:GO e CS2 com XGBoost e SHAP |
+| Daka e Haziri (2026), *Int. J. Human Factors Modelling and Simulation* 8(2):130–144 | **Só metadados** (resumo inacessível) | **Não citado**; o texto diz que um trabalho identificado não foi incluído por falta de acesso |
+
+Mudanças: procedimento de busca (revisão narrativa, atualizada em dez./2026, sem contagens); nova seção 3.6 "Trabalhos Recentes sobre o CS2"; parágrafo sobre a Awpy; tabela comparativa com 4 linhas novas; síntese restrita aos trabalhos examinados; introdução ajustada.
+
+### 4.2 P2-04 — esquema
+
+Apêndice A: tabela de chaves primárias, estrangeiras e restrições UNIQUE, nota sobre exclusão em cascata, chaves estrangeiras ativas e 12 índices; explicação de que `matches` = mapa e de que a série é derivada da pasta do confronto. Figura do pipeline corrigida (a EDA lê o banco, não as tabelas `feat_*`).
+
+### 4.3 P2-05 — reprodutibilidade
+
+- `coleta/cs2_manifest.py` → `docs/MANIFESTO_COLETA.csv`: 130 demos com evento, série, mapa, rounds, placar final, tamanho e **SHA-256** (130 hashes válidos, nenhum repetido). Datas e URLs do HLTV deixadas em branco de propósito.
+- `docs/RASTREABILIDADE.md`: ordem de execução completa e, para cada tabela e figura da monografia, o script e o arquivo de origem.
+- Apêndice de código da monografia cita o manifesto e a rastreabilidade.
+
+### 4.4 Ainda pendente
+
+- Itens da Seção 3.1 (autor/orientador).
+- Conferir os dados bibliográficos das referências escritas de memória na etapa 3 (Naeini et al. 2015; Cox 1958; Fisher et al. 2019).
+- Etapa 5 (opcionais): P2-03 benchmark, P2-06 posicionamento/granadas por janela; P2-01 e P2-02 cronológica bloqueados por falta de dados externos.
