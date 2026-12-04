@@ -61,6 +61,12 @@ class SemVazamento(unittest.TestCase):
         pipe.predict_proba(te)    # categoria nova no teste não quebra (handle_unknown)
         self.assertEqual(num.named_steps["imp"].statistics_[0], 2.0)      # prever não reajusta
 
+    def test_pos_abertura_exclui_rounds_sem_primeira_eliminacao(self):
+        from cs2_classification import scenario_data
+        df = pd.DataFrame({"opening_side": ["T", None, "CT"], "t_win": [1, 1, 0]})
+        self.assertEqual(len(scenario_data(df, "full")), 2)    # sem instante de previsão
+        self.assertEqual(len(scenario_data(df, "pre")), 3)
+
     def test_cenario_pre_round_nao_usa_a_rodada(self):
         pre = set(SCENARIOS["pre"][0]) | set(SCENARIOS["pre"][1])
         proibidas = {"opening_t", "opening_awp", "time_to_opening_s", "win_reason_label",
@@ -163,6 +169,22 @@ class BancoReal(unittest.TestCase):
         fim = r.sort_values("round_num").groupby("match_id").tail(1)
         venc = fim[["t_score", "ct_score"]].max(axis=1)
         self.assertTrue(((venc == 13) | ((venc > 13) & ((venc - 13) % 3 == 0))).all())
+
+    def test_nenhum_mapa_duplicado(self):
+        # Duas demos do mesmo mapa com a mesma sequência de vencedores e o mesmo
+        # placar seriam a mesma partida gravada duas vezes (séries duplicadas
+        # contaminariam a validação agrupada)
+        r = pd.read_sql("SELECT r.match_id, m.map_name, r.round_num, r.winner_team, r.t_score, "
+                        "r.ct_score FROM rounds r JOIN matches m ON m.id = r.match_id", self.con)
+        r = r.sort_values(["match_id", "round_num"])
+        sig = r.groupby("match_id").apply(
+            lambda g: (g["map_name"].iloc[0], "".join(g["winner_team"].str[0]),
+                       int(g["t_score"].iloc[-1]), int(g["ct_score"].iloc[-1])), include_groups=False)
+        self.assertEqual(sig.duplicated().sum(), 0)
+        manifest = ROOT / "docs" / "MANIFESTO_COLETA.csv"
+        if manifest.exists():
+            h = pd.read_csv(manifest)["sha256"].dropna()
+            self.assertEqual(h.duplicated().sum(), 0)
 
     def test_caixa_corrigido_cobre_o_gasto(self):
         e = pd.read_sql("SELECT match_id, round_num, steam_id, money_start, money_spent "

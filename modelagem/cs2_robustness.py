@@ -39,7 +39,8 @@ from sklearn.metrics import (accuracy_score, brier_score_loss, confusion_matrix,
                              roc_auc_score, roc_curve)
 from sklearn.model_selection import GridSearchCV, StratifiedGroupKFold
 
-from cs2_classification import SCENARIOS, SEED, TARGET, make_models, make_pipeline
+from cs2_classification import (SCENARIOS, SEED, TARGET, make_models, make_pipeline,
+                               scenario_data)
 
 log = logging.getLogger("cs2_robustness")
 
@@ -150,7 +151,8 @@ def nested_cv(df, cols, name, model, cv):
             "inclinacao": calibration_slope(y, oof_p), "melhores": best}, oof_p
 
 
-def plot_roc_calibration(y, preds, out):
+def plot_roc_calibration(ys, preds, out):
+    """ys: resultado observado de cada cenário (as populações diferem)."""
     fig, axes = plt.subplots(2, 2, figsize=(10, 9))
     names = {"logistica": "Regressão logística", "random_forest": "Random Forest",
              "xgboost": "XGBoost", "arvore": "Árvore de decisão"}
@@ -158,6 +160,7 @@ def plot_roc_calibration(y, preds, out):
               "xgboost": "#4F8A4C", "arvore": "#8A8F98"}
     styles = {"logistica": "-", "random_forest": "--", "xgboost": "-.", "arvore": ":"}
     for col, (scen, title) in enumerate([("pre", "pré-round"), ("full", "pós-abertura")]):
+        y = ys[scen]
         for (s, m), p in preds.items():
             if s != scen:
                 continue
@@ -227,29 +230,35 @@ def main():
     out = Path(args.output)
     out.mkdir(parents=True, exist_ok=True)
 
-    df = pd.read_csv(args.csv)
-    y = df[TARGET].values
-    cv = folds(df)
-    boots = series_bootstrap(df, args.n_boot)
+    raw = pd.read_csv(args.csv)
     cols = {s: n + c for s, (n, c) in SCENARIOS.items()}
+    # População, partições e reamostragens próprias de cada cenário (scenario_data)
+    D = {s: scenario_data(raw, s) for s in cols}
+    Y = {s: D[s][TARGET].values for s in cols}
+    CV = {s: folds(D[s]) for s in cols}
+    BOOT = {s: series_bootstrap(D[s], args.n_boot) for s in cols}
     models = {k: m for k, m in make_models().items() if k != "dummy"}
     logit = models["logistica"]
+    log.info(f"  rounds: pré-round {len(D['pre'])}, pós-abertura {len(D['full'])}")
 
-    # Cada variável do cenário completo pertence a exatamente um grupo
+    # Cada variável do cenário pós-abertura pertence a exatamente um grupo
     members = [c for g in GROUPS.values() for c in g]
     if sorted(members) != sorted(cols["full"]):
         raise SystemExit(f"GROUPS desatualizado: {set(members) ^ set(cols['full'])}")
 
-    preds = {(s, m): oof(df, cols[s], mod, cv) for s in cols for m, mod in models.items()}
-    pd.DataFrame([{"cenario": s, "modelo": m, "auc": roc_auc_score(y, p),
-                   "acuracia": accuracy_score(y, p >= .5), "brier": brier_score_loss(y, p),
-                   "ece": ece(y, p), "inclinacao": calibration_slope(y, p)}
+    preds = {(s, m): oof(D[s], cols[s], mod, CV[s]) for s in cols for m, mod in models.items()}
+    pd.DataFrame([{"cenario": s, "modelo": m, "rounds": len(p), "auc": roc_auc_score(Y[s], p),
+                   "acuracia": accuracy_score(Y[s], p >= .5), "brier": brier_score_loss(Y[s], p),
+                   "ece": ece(Y[s], p), "inclinacao": calibration_slope(Y[s], p)}
                   for (s, m), p in preds.items()]).to_csv(out / "desempenho_agrupado.csv", index=False)
     pd.DataFrame([{"cenario": s, **dict(zip(["vn", "fp", "fn", "vp"], confusion_matrix(
-        y, preds[s, "logistica"] >= .5).ravel()))} for s in cols]
+        Y[s], preds[s, "logistica"] >= .5).ravel()))} for s in cols]
     ).to_csv(out / "matriz_confusao.csv", index=False)
-    plot_roc_calibration(y, preds, out)
+    plot_roc_calibration(Y, preds, out)
 
+    # Ablação: todos os subconjuntos na MESMA população (rounds com primeira
+    # eliminação), para que as diferenças entre eles sejam comparáveis
+    da, ya, cva, ba = D["full"], Y["full"], CV["full"], BOOT["full"]
     sets = {
         "só mapa": ["map_name"],
         "só placar, fase e mapa": GROUPS["placar e fase"] + ["map_name"],
@@ -263,9 +272,9 @@ def main():
         "completo sem granadas": [c for c in cols["full"] if c not in GROUPS["granadas"]],
         "completo": cols["full"],
     }
-    abl = {k: oof(df, v, logit, cv) for k, v in sets.items()}
-    pd.DataFrame([{"variaveis": k, "n": len(sets[k]), "auc": roc_auc_score(y, p),
-                   "acuracia": accuracy_score(y, p >= .5), "brier": brier_score_loss(y, p)}
+    abl = {k: oof(da, v, logit, cva) for k, v in sets.items()}
+    pd.DataFrame([{"variaveis": k, "n": len(sets[k]), "rounds": len(da), "auc": roc_auc_score(ya, p),
+                   "acuracia": accuracy_score(ya, p >= .5), "brier": brier_score_loss(ya, p)}
                   for k, p in abl.items()]).to_csv(out / "ablacao.csv", index=False)
 
     comp = []
@@ -273,22 +282,24 @@ def main():
         for m in models:
             if m != "logistica":
                 comp.append({"comparacao": f"{s}: logistica - {m}",
-                             **diff_ci(y, preds[s, "logistica"], preds[s, m], boots)})
+                             **diff_ci(Y[s], preds[s, "logistica"], preds[s, m], BOOT[s])})
     for a, b in [("completo", "pré-round"),
                  ("pré-round", "só equipamento total dos dois lados"),
                  ("completo", "completo sem granadas"),
                  ("pré-round + granadas", "pré-round"),
                  ("completo", "pré-round + primeira eliminação"),
                  ("completo", "equipamento total + primeira eliminação")]:
-        comp.append({"comparacao": f"{a} - {b}", **diff_ci(y, abl[a], abl[b], boots)})
+        comp.append({"comparacao": f"{a} - {b}", **diff_ci(ya, abl[a], abl[b], ba)})
     pd.DataFrame(comp).to_csv(out / "comparacoes_ic.csv", index=False)
     log.info("  ✔ ablação e intervalos")
 
-    by_round_type(df, y, preds, boots).to_csv(out / "por_tipo_round.csv", index=False)
-    by_team(df, y, preds, cols, logit).to_csv(out / "por_equipe.csv", index=False)
+    pd.concat([by_round_type(D[s], Y[s], {k: v for k, v in preds.items() if k[0] == s}, BOOT[s])
+               for s in cols]).to_csv(out / "por_tipo_round.csv", index=False)
+    pd.concat([by_team(D[s], Y[s], preds, {s: cols[s]}, logit) for s in cols]
+              ).to_csv(out / "por_equipe.csv", index=False)
     log.info("  ✔ por tipo de round e por equipe")
 
-    pd.concat([group_permutation(df, cols[s], mod, cv, args.perm_repeats).assign(cenario=s, modelo=m)
+    pd.concat([group_permutation(D[s], cols[s], mod, CV[s], args.perm_repeats).assign(cenario=s, modelo=m)
                for s in cols for m, mod in models.items()]
               ).to_csv(out / "permutacao_grupos.csv", index=False)
     log.info("  ✔ permutação por grupo")
@@ -297,11 +308,11 @@ def main():
         rows, tuned = [], {}
         for s in cols:
             for m, mod in models.items():
-                res, tuned[s, m] = nested_cv(df, cols[s], m, mod, cv)
+                res, tuned[s, m] = nested_cv(D[s], cols[s], m, mod, CV[s])
                 rows.append({"cenario": s, "modelo": m, **res})
         pd.DataFrame(rows).to_csv(out / "ajuste_hiperparametros.csv", index=False)
         pd.DataFrame([{"comparacao": f"{s}: logistica - {m}",
-                       **diff_ci(y, tuned[s, "logistica"], tuned[s, m], boots)}
+                       **diff_ci(Y[s], tuned[s, "logistica"], tuned[s, m], BOOT[s])}
                       for s, m in tuned if m != "logistica"]
                      ).to_csv(out / "comparacoes_ic_ajustados.csv", index=False)
         log.info("  ✔ ajuste aninhado")
