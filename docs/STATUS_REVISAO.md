@@ -273,3 +273,14 @@ Concluída em 04/12/2026 no que é possível sem dados externos. Monografia: **7
 | P2-02 (cronológica) | BLOQUEADO | — | As datas das séries não estão no banco; o manifesto tem a coluna `data_partida` para o autor preencher a partir do HLTV. |
 
 Texto: método do benchmark (seção 4.5.2) e das janelas de granadas (lista das análises complementares); tabela de desempenho e parágrafo na seção de coleta; parágrafo das janelas de granadas nas análises complementares.
+
+---
+
+## 6. Decisões do autor (04/12/2026)
+
+| Item | Decisão / situação |
+|---|---|
+| P0-03 título e objetivos | **Mantidos** pelo autor. Não reabrir. |
+| P0-05 banca e data | Folha de aprovação **comentada** no `main.tex` (linha `% \input{pretextuais/folha-aprovacao}`); volta quando sair a nota. |
+| P0-05 fonte dos preços | **RESOLVIDO.** O artigo do TCC 1 não tinha fonte (tabela sem citação). Citada a página "Buy menu" da Counter-Strike Wiki (Fandom), revisão 185114 de 1/3/2026: colete + capacete $1.000; AK-47 $2.700; M4A4/M4A1-S $2.900; pistola inicial $200. O texto relaciona cada limite a esses preços ($1.000 = colete com capacete; $2.700 = AK-47; $4.000 ≈ fuzil + colete com capacete + pistola, $3.900 no TR e $4.100 no CT) e avisa que os preços mudam com as atualizações. A Liquipedia foi tentada, mas exige verificação anti-robô. |
+| P1-04 personas | Adiado pelo autor; único `\pendente` visível no PDF. |
