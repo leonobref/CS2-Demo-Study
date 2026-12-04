@@ -75,6 +75,18 @@ SCENARIOS = {
 }
 
 
+def scenario_data(df: pd.DataFrame, scen: str) -> pd.DataFrame:
+    """
+    População elegível de cada cenário. O pós-abertura prevê o vencedor no
+    instante da primeira eliminação; um round sem eliminação em adversário só é
+    reconhecido como tal quando termina, então não tem esse instante e fica fora
+    (3 de 2.754 rounds). O pré-round usa todos os rounds.
+    """
+    if scen == "full":
+        return df[df["opening_side"].notna()].reset_index(drop=True)
+    return df.reset_index(drop=True)
+
+
 # =============================================================================
 # MODELOS
 # =============================================================================
@@ -140,10 +152,12 @@ def evaluate(df: pd.DataFrame, n_splits: int, group_col: str, n_repeats_perm: in
         log.warning(f"Só {n_groups} grupos — reduzindo para {n_groups} folds")
         n_splits = n_groups
     cv = StratifiedGroupKFold(n_splits=n_splits, shuffle=True, random_state=SEED)
-    y = df[TARGET].values
+    all_df = df
 
     fold_rows, perm_rows = [], []
     for scen, (num, cat) in SCENARIOS.items():
+        df = scenario_data(all_df, scen)
+        groups, y = df[group_col], df[TARGET].values
         num = [c for c in num if c in df.columns]
         cat = [c for c in cat if c in df.columns]
         X = df[num + cat]
@@ -184,7 +198,9 @@ def evaluate(df: pd.DataFrame, n_splits: int, group_col: str, n_repeats_perm: in
 def interpret_full_fit(df: pd.DataFrame, out: Path):
     """Ajusta logística e árvore em todo o dataset, só para leitura (não para avaliação)."""
     coef_rows = []
+    all_df = df
     for scen, (num, cat) in SCENARIOS.items():
+        df = scenario_data(all_df, scen)
         num = [c for c in num if c in df.columns]
         cat = [c for c in cat if c in df.columns]
         X, y = df[num + cat], df[TARGET].values

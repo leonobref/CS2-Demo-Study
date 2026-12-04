@@ -38,7 +38,7 @@ from sklearn.metrics import (balanced_accuracy_score, brier_score_loss,
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-from cs2_classification import SCENARIOS, SEED, TARGET, make_models
+from cs2_classification import SCENARIOS, SEED, TARGET, make_models, scenario_data
 from cs2_robustness import folds, oof
 
 log = logging.getLogger("cs2_complementos")
@@ -76,10 +76,10 @@ def series_boot(df, rng):
 # 1. DESEMPENHO POR CLASSE E POR LIMIAR
 # =============================================================================
 
-def per_class(df, preds):
-    y = df[TARGET].values
+def per_class(data, preds):
     rows, curve = [], []
     for scen, p in preds.items():
+        y = data[scen][TARGET].values
         pred = (p >= 0.5).astype(int)
         prec, rec, f1, sup = precision_recall_fscore_support(y, pred, labels=[0, 1], zero_division=0)
         for k, cls in enumerate(["CT", "TR"]):
@@ -101,10 +101,11 @@ def per_class(df, preds):
 # 2. VALIDAÇÃO POR CAMPEONATO
 # =============================================================================
 
-def leave_one_tournament_out(df, rng):
-    ev = df["series"].map(event_of)
+def leave_one_tournament_out(raw, rng):
     rows = []
     for scen, (num, cat) in SCENARIOS.items():
+        df = scenario_data(raw, scen)
+        ev = df["series"].map(event_of)
         cols = [c for c in num + cat if c in df]
         for m, model in make_models().items():
             if m == "dummy":
@@ -210,9 +211,9 @@ def main():
     rng = np.random.default_rng(SEED)
     logit = make_models()["logistica"]
 
-    cv = folds(df)
-    preds = {s: oof(df, n + c, logit, cv) for s, (n, c) in SCENARIOS.items()}
-    cls, curve = per_class(df, preds)
+    data = {s: scenario_data(df, s) for s in SCENARIOS}
+    preds = {s: oof(data[s], n + c, logit, folds(data[s])) for s, (n, c) in SCENARIOS.items()}
+    cls, curve = per_class(data, preds)
     cls.to_csv(out / "desempenho_por_classe.csv", index=False)
     curve.to_csv(out / "desempenho_por_limiar.csv", index=False)
     plot_threshold(curve, out)
@@ -221,7 +222,8 @@ def main():
     leave_one_tournament_out(df, rng).to_csv(out / "validacao_por_evento.csv", index=False)
     log.info("  ✔ validação por campeonato")
 
-    coef, scen = three_variable(df, rng)
+    # O modelo de três variáveis usa a abertura: mesma população do pós-abertura
+    coef, scen = three_variable(data["full"], rng)
     coef.to_csv(out / "modelo_tres_variaveis_coef.csv", index=False)
     scen.to_csv(out / "modelo_tres_variaveis_cenarios.csv", index=False)
     log.info(f"💾 Resultados em {out}/")

@@ -285,3 +285,30 @@ Texto: método do benchmark (seção 4.5.2) e das janelas de granadas (lista das
 | P0-05 fonte dos preços | **RESOLVIDO.** O artigo do TCC 1 não tinha fonte (tabela sem citação). Citada a página "Buy menu" da Counter-Strike Wiki (Fandom), revisão 185114 de 1/3/2026: colete + capacete $1.000; AK-47 $2.700; M4A4/M4A1-S $2.900; pistola inicial $200. O texto relaciona cada limite a esses preços ($1.000 = colete com capacete; $2.700 = AK-47; $4.000 ≈ fuzil + colete com capacete + pistola, $3.900 no TR e $4.100 no CT) e avisa que os preços mudam com as atualizações. A Liquipedia foi tentada, mas exige verificação anti-robô. |
 | P1-04 personas | Adiado pelo autor; único `\pendente` visível no PDF. |
 | Lan houses (cap. 1) | **RESOLVIDO.** Frase sobre lan houses removida: a fonte (Assumpção, TechTudo, 2/7/2023) trata da Pesquisa Game Brasil. Reescrita com o que a reportagem afirma, conferido no texto dela: 48,8% dos jogadores brasileiros praticam algum *esport*, e o Counter-Strike é o jogo mais popular entre eles. Título da referência corrigido ("no Brasil") e data de acesso atualizada. |
+
+---
+
+## 7. Segunda rodada de revisão (04/12/2026)
+
+| Item | Diagnóstico | O que foi feito |
+|---|---|---|
+| 3.2 rounds sem eliminação | **Procedente.** Um round sem eliminação só é reconhecido como tal quando termina; não tem instante de previsão no pós-abertura. | `scenario_data()` em `cs2_classification.py`: o pós-abertura usa só os **2.751** rounds com primeira eliminação; o pré-round, os 2.754. Classificação, análises complementares, ablação (toda na população de 2.751), comparações entre cenários, avaliação por campeonato e modelo de três variáveis refeitos. Texto: método, Apêndice C e notas das tabelas. |
+| 3.3 séries 25 e 26 | **Não há duplicação.** Mesmo elenco, mas placares (13–6 e 16–14 contra 13–7 e 13–8), sequências de rounds e SHA-256 diferentes. | Teste novo: nenhum par de mapas com a mesma sequência de vencedores e o mesmo placar; nenhum SHA-256 repetido no manifesto. A validação por campeonato já isolava as duas séries no mesmo grupo. |
+| 3.4 texto × tabelas | **Procedente.** O texto citava 75,1% e a tabela, 0,752. | Texto distingue média entre partições (tabela) e previsões reunidas (matriz de confusão). Novo `tests/test_monografia.py` + `tests/numeros_monografia.py`: confere 5 tabelas e 10 números-chave do texto contra `results/` (falha em 12 de 15 trechos na versão anterior do texto, ou seja, detecta divergências). |
+| 3.5 equivalência | **Procedente.** | Contribuição reescrita ("desempenho preditivo semelhante, sem diferença estatisticamente detectável, confirmação independente ainda necessária"); resumo e abstract com "semelhante à do modelo com todas as variáveis"; "cresceu com o investimento" → "cresceu com o valor do equipamento disponível" (resumo, abstract, cap. 5). |
+| 3.6 Benjamini-Hochberg | **Procedente.** | Cap. 2: o BH controla a FDR também sob certas dependências positivas (Benjamini e Yekutieli, 2001, *Ann. Statist.* 29(4):1165–1188, conferido no Crossref); o problema está nos valores-*p* de Fisher, que supõem rounds independentes. Limitação no cap. 6 reescrita. |
+
+### Efeito nos números (pós-abertura, 2.751 rounds)
+
+| Métrica | Antes (2.754) | Agora (2.751) |
+|---|---|---|
+| ROC-AUC média da logística (tabela) | 0,801 | 0,802 |
+| Acurácia média da logística (tabela) | 0,752 | 0,752 |
+| Acurácia nas previsões reunidas | 75,2% | 75,2% |
+| Ganho pré-round → pós-abertura (mesma população) | 0,085 [0,072; 0,099] | 0,088 [0,074; 0,102] |
+| Modelo de três variáveis | 0,805 | 0,805 |
+| Importância da primeira eliminação (variável) | 0,133 | 0,141 |
+| Logística ajustada − XGBoost ajustado | 0,003 [−0,001; 0,008] | 0,001 [−0,003; 0,006] |
+| ECE da logística (hiperparâmetros fixos) | 0,024 (o menor) | 0,031 (o menor passou a ser o do XGBoost, 0,027) |
+
+**Conclusões inalteradas.** Uma frase mudou de sentido: no pós-abertura, a logística segue com o menor Brier, mas não mais com o menor ECE; o texto foi ajustado.
