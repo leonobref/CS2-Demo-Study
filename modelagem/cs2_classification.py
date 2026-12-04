@@ -219,6 +219,9 @@ def interpret_full_fit(df: pd.DataFrame, out: Path):
 # =============================================================================
 
 BAR = "#3A6EA5"
+SCEN_LABEL = {"pre": "pré-round", "full": "pós-abertura"}
+MODEL_LABEL = {"logistica": "regressão logística", "arvore": "árvore de decisão",
+               "random_forest": "Random Forest", "xgboost": "XGBoost", "dummy": "Dummy"}
 BASE = "#9AA5B1"
 
 
@@ -233,7 +236,7 @@ def plot_metrics(summary: pd.DataFrame, out: Path):
             ax.text(v + 0.01, i, f"{v:.3f}", va="center", fontsize=9)
         ax.axvline(0.5, color="#666", lw=1, ls="--")
         ax.set_xlim(0.4, 1.0)
-        ax.set_title(f"Cenário {scen}", fontsize=11)
+        ax.set_title(f"Cenário {SCEN_LABEL[scen]}", fontsize=11)
         ax.set_xlabel("ROC-AUC (média ± desvio entre folds)")
         ax.spines[["top", "right"]].set_visible(False)
     fig.suptitle("Predição da vitória do lado T por round", fontsize=12)
@@ -250,7 +253,8 @@ def plot_importance(perm: pd.DataFrame, out: Path, top: int = 15):
                 color=BAR, height=0.6, error_kw={"elinewidth": 1, "ecolor": "#444"})
         ax.axvline(0, color="#666", lw=1)
         ax.set_xlabel("Queda média de ROC-AUC ao embaralhar a variável (folds de teste)")
-        ax.set_title(f"Importância por permutação — {model} ({scen})", fontsize=11)
+        ax.set_title(f"Importância por permutação: {MODEL_LABEL[model]}, {SCEN_LABEL[scen]}",
+                     fontsize=11)
         ax.spines[["top", "right"]].set_visible(False)
         fig.tight_layout()
         fig.savefig(out / f"fig_importancia_{model}_{scen}.png", dpi=200)

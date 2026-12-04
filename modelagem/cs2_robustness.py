@@ -157,7 +157,7 @@ def plot_roc_calibration(y, preds, out):
     colors = {"logistica": "#1F4E79", "random_forest": "#C8553D",
               "xgboost": "#4F8A4C", "arvore": "#8A8F98"}
     styles = {"logistica": "-", "random_forest": "--", "xgboost": "-.", "arvore": ":"}
-    for col, (scen, title) in enumerate([("pre", "pré-round"), ("full", "completo")]):
+    for col, (scen, title) in enumerate([("pre", "pré-round"), ("full", "pós-abertura")]):
         for (s, m), p in preds.items():
             if s != scen:
                 continue
