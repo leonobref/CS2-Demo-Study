@@ -5,7 +5,7 @@ Acompanha o plano de `docs/AUDITORIA_TCC.md` (Seção 7). Estados: CONCLUÍDO, P
 | Etapa | Estado | Resumo |
 |---|---|---|
 | 1. Correções no código | **CONCLUÍDO** (03/12/2026, não commitado) | 4 defeitos corrigidos, 12 testes novos, resultados regenerados |
-| 2. Análises com dados existentes | PENDENTE | P1-02, P1-01, P1-06, P1-07, P2-02 (LOTO) |
+| 2. Análises com dados existentes | **CONCLUÍDO** (03/12/2026, não commitado) | P1-02, P1-01, P1-06, P1-07, P2-02 (LOTO); 4 testes novos (48 no total) |
 | 3. Texto da monografia | PENDENTE | Inclui atualizar os números da Seção 1.4 abaixo |
 | 4. Literatura e reprodutibilidade | PENDENTE | P1-05, P2-05, P2-04 |
 | 5. Opcionais | PENDENTE / BLOQUEADO | P2-01 e P2-02 cronológica dependem de dados externos |
@@ -75,3 +75,114 @@ Backup dos resultados anteriores: `../_backup_2026-12-03_pre_etapa1/` (`results/
 | Figuras | `fig_roc_calibracao.png`, `fig_importancia_logistica_full.png` | Copiar de `results/` |
 
 Novos fatos a mencionar no método: a população do cenário pós-abertura inclui 3 rounds sem eliminação em adversário, tratados como "nenhum lado abriu"; e o caixa inicial da prorrogação foi corrigido (afeta só estatística descritiva).
+
+---
+
+## 2. Etapa 2 — análises com os dados existentes
+
+Nenhum reprocessamento de demos; banco aberto só para leitura. Escolhas (fatores de corte, limiares, cenários, reamostragens) fixadas no código **antes** da primeira execução. IC = 95%, *bootstrap* de séries inteiras, semente 42.
+
+| ID | Script | Saídas |
+|---|---|---|
+| P1-02, P1-01 | `analise/cs2_economia.py` | `results/economia/`: `matrizes_confronto.csv`, `fig_matrizes_confronto.png`, `sensibilidade_resumo.csv`, `sensibilidade_taxas.csv`, `comprado_vs_trazido.csv` |
+| P1-07, P2-02, P1-06 | `modelagem/cs2_complementos.py` | `results/complementos/`: `desempenho_por_classe.csv`, `desempenho_por_limiar.csv`, `fig_limiar.png`, `validacao_por_evento.csv`, `modelo_tres_variaveis_coef.csv`, `modelo_tres_variaveis_cenarios.csv` |
+
+Testes novos em `tests/test_validacao.py`: cortes escalados preservam a regra; no fator 1,0 a classificação é idêntica à do projeto; toda série tem evento; matrizes simétricas entre TR e CT, com célula vazia = NA.
+
+### 2.1 Matrizes de confronto (P1-02)
+
+4.988 equipes-round fora dos pistols, reconciliadas com a base; a verificação automática confirma que TR (a × b) e CT (b × a) são os mesmos rounds.
+
+| Equipe × adversário | TR: vitória (n) [IC] | CT: vitória (n) [IC] |
+|---|---|---|
+| Full × Full | 44,8% (1.351) [42,0–47,3] | 55,2% (1.351) [52,7–58,0] |
+| Full × Half | 73,1% (104) [63,6–82,0] | 67,5% (197) [59,4–75,1] |
+| Full × Force | 78,2% (174) [71,8–84,0] | 80,4% (280) [75,9–84,5] |
+| Full × Eco | 91,8% (85) [86,0–97,6] | 96,2% (186) [92,6–99,4] |
+| Half × Full | 32,5% (197) [24,9–40,6] | 26,9% (104) [18,0–36,4] |
+| Force × Full | 19,6% (280) [15,5–24,1] | 21,8% (174) [16,0–28,2] |
+| Eco × Full | 3,8% (186) [0,6–7,4] | 8,2% (85) [2,4–14,0] |
+
+- Não há rounds eco × eco, eco × force, force × eco nem force × force: quando uma equipe economiza ou força, a outra quase sempre está com compra completa.
+- Células com menos de 30 rounds são marcadas (por exemplo, half × eco: 9 e 14 rounds).
+- Leitura: a taxa agregada do *full buy* (58,4%) mistura 45–55% contra outro *full* com 92–96% contra *eco*. No confronto mais comum (full × full, 2.702 equipes-round), o CT vence 55,2%: a vantagem do lado aparece mesmo com economias equivalentes.
+
+### 2.2 Sensibilidade dos cortes (P1-01)
+
+| Fator | Cortes ($) | Reclassificadas | Eco | Force | Half | Full | Ordem mantida |
+|---|---|---|---|---|---|---|---|
+| 0,8 | 800 / 2.160 / 3.200 | 11,2% | 4,3% | 17,8% | 24,6% | 57,8% | sim |
+| 0,9 | 900 / 2.430 / 3.600 | 6,4% | 4,7% | 19,2% | 30,4% | 58,3% | sim |
+| 1,0 | 1.000 / 2.700 / 4.000 | — | 5,1% | 20,7% | 44,6% | 58,4% | sim |
+| 1,1 | 1.100 / 2.970 / 4.400 | 8,5% | 5,4% | 21,9% | 54,1% | 58,2% | sim |
+| 1,2 | 1.200 / 3.240 / 4.800 | 19,2% | 5,5% | 22,2% | 56,1% | 58,7% | sim |
+
+- A ordem eco < force < half < full se mantém nas cinco variantes; entre as variantes, o eco varia 1,2 p.p. (4,3% a 5,5%), o full 0,9 p.p. (57,8% a 58,7%) e o force 4,4 p.p. (17,8% a 22,2%)
+- **O *half buy* é instável** (24,6% a 56,1%): a categoria fica entre duas faixas de equipamento e muda de composição com o corte. Leituras sobre o *half* devem ser feitas com cautela.
+
+### 2.3 Equipamento comprado × trazido (P1-01)
+
+| Categoria | Equipes-round | Equip. médio/jogador | Gasto médio | Trazido médio | Gasto < $1.000 | Vitória |
+|---|---|---|---|---|---|---|
+| Eco | 294 | 486 | 342 | 212 | 100% | 5,1% |
+| Force | 542 | 1.937 | 1.598 | 423 | 18,6% | 20,7% |
+| Half | 424 | 3.506 | 2.987 | 544 | 2,4% | 44,6% |
+| Full | 3.728 | 5.336 | 3.396 | 1.981 | 3,0% | 58,4% |
+
+No *full buy*, cerca de 37% do equipamento médio vem de armas preservadas do round anterior. Isso sustenta a redação "capacidade material no início do round", e não "decisão de compra".
+
+### 2.4 Desempenho por classe e por limiar (P1-07)
+
+Logística, previsões fora da amostra, limiar 0,5:
+
+| Cenário | Precisão CT | Revocação CT | Precisão TR | Revocação TR | Acurácia balanceada |
+|---|---|---|---|---|---|
+| Pré-round | 0,643 | 0,832 | 0,670 | 0,424 | 0,628 |
+| Pós-primeira eliminação | 0,762 | 0,802 | 0,736 | 0,688 | 0,745 |
+
+No pré-round, com o limiar 0,445 (taxa de vitória do TR) as revocações se equilibram (CT 0,616; TR 0,654), com acurácia balanceada praticamente igual (0,635). A assimetria em 0,5 vem do desbalanceamento das classes, não de falha do modelo. Nenhum limiar foi escolhido com base nos dados de teste; a curva é apenas descritiva.
+
+### 2.5 Validação deixando um campeonato de fora (P2-02, parte executável)
+
+Logística (AUC [IC por série]):
+
+| Evento de teste | Séries | Rounds | Pré-round | Pós-primeira eliminação |
+|---|---|---|---|---|
+| BLAST Rivals 2026 S2 | 13 | 713 | 0,682 [0,657–0,708] | 0,770 [0,737–0,801] |
+| ESL Pro League S24 | 6 | 315 | 0,742 [0,717–0,781] | 0,791 [0,770–0,813] |
+| IEM Beijing 2026 | 13 | 695 | 0,717 [0,670–0,756] | 0,792 [0,755–0,829] |
+| PGL Masters Bucharest 2026 | 14 | 771 | 0,729 [0,692–0,763] | 0,822 [0,790–0,848] |
+| Thunderpick WC 2026 | 4 | 260 | 0,717 [0,679–0,755] | 0,848 [0,773–0,907] |
+
+O modelo se transfere entre eventos: todos os valores ficam perto dos da validação por série (0,717 e 0,801). BLAST é o evento mais difícil nos dois cenários. Thunderpick tem só 4 séries e IC largo. Os demais modelos seguem o mesmo padrão (`validacao_por_evento.csv`). A validação **cronológica** segue BLOQUEADA: faltam as datas das séries.
+
+### 2.6 Modelo de três variáveis (P1-06)
+
+Regressão logística com `t_equip_total`, `ct_equip_total` e `opening_t` (padronizadas, C = 1), ajustada na base inteira só para leitura; IC por 1.000 reamostragens de séries.
+
+| Efeito | Razão de chances [IC 95%] |
+|---|---|
+| +$1.000 no equipamento total do TR | 1,085 [1,071–1,101] |
+| +$1.000 no equipamento total do CT | 0,925 [0,915–0,935] |
+| Primeira eliminação do TR (em vez do CT) | 5,98 [5,04–7,10] |
+
+Probabilidade prevista de vitória do TR (equipamento = mediana da categoria em cada lado) e conferência com a frequência observada nos mesmos rounds:
+
+| TR × CT | 1ª elim. TR: previsto / observado (n) | 1ª elim. CT: previsto / observado (n) |
+|---|---|---|
+| Full × Full | 70,3% / 70,0% (533) | 28,3% / 28,3% (817) |
+| Full × Force | 90,7% / 91,2% (102) | 62,0% / 59,2% (71) |
+| Force × Full | 39,1% / 41,3% (75) | 9,7% / 11,7% (205) |
+| Half × Full | 57,3% / 56,9% (58) | 18,4% / 22,3% (139) |
+| Full × Eco | 94,8% / 95,8% (71) | 75,3% / 71,4% (14) |
+| Eco × Full | 25,9% / 19,0% (21) | 5,5% / 1,8% (165) |
+
+O modelo reproduz bem os cenários mais comuns (diferença ≤ 4 p.p.) e **superestima a chance da equipe em eco**: um efeito linear do equipamento não capta que, abaixo de certo nível, a chance quase zera. São associações observacionais, não efeitos de uma intervenção (comprar mais não "causa" a vitória).
+
+### 2.7 O que a etapa 2 muda no texto (etapa 3)
+
+- Incluir as matrizes (figura) e reescrever a interpretação das taxas por compra a partir delas.
+- Incluir a sensibilidade em tabela curta, com a ressalva sobre o *half buy*.
+- Incluir a tabela de razões de chances e cenários do modelo de três variáveis, com a conferência observada.
+- Incluir as métricas por classe e a validação por campeonato na seção de análises complementares.
+- Ajustar a frase sobre "decisões de compra" para "capacidade material no início do round".

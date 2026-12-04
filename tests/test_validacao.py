@@ -71,6 +71,39 @@ class SemVazamento(unittest.TestCase):
         self.assertFalse([c for c in pre if any(g in c for g in granadas)])
 
 
+class AnalisesComplementares(unittest.TestCase):
+    def test_cortes_escalados_preservam_a_regra(self):
+        import cs2_economia as E
+        v = pd.Series([999, 1000, 2699, 2700, 3999, 4000])
+        self.assertEqual(E.classify(v, 1.0).tolist(),
+                         ["eco", "force_buy", "force_buy", "half_buy", "half_buy", "full_buy"])
+        self.assertEqual(E.classify(pd.Series([1000]), 1.2).tolist(), ["eco"])   # 1.000 < 1.200
+
+    def test_classificacao_escalada_igual_a_do_projeto_no_fator_1(self):
+        import cs2_economia as E
+        v = pd.Series(np.linspace(0, 8000, 801))
+        self.assertEqual(E.classify(v, 1.0).tolist(), [C.classify_buy(x, 5) for x in v])
+
+    def test_toda_serie_tem_evento(self):
+        from cs2_complementos import event_of
+        self.assertEqual(event_of("iem-beijing-2026-mouz-vs-tyloo-bo3-x"), "IEM Beijing 2026")
+        with self.assertRaises(ValueError):
+            event_of("evento-desconhecido-a-vs-b")
+
+    def test_simetria_das_matrizes(self):
+        import cs2_economia as E
+        rounds = pd.DataFrame([dict(series="s", match_id=1, round_num=n, winner_team=w,
+                                    t_buy_team=tb, ct_buy_team=cb, t_equip_total=1, ct_equip_total=1)
+                               for n, w, tb, cb in ((2, "T", "eco", "full_buy"),
+                                                    (3, "CT", "full_buy", "eco"),
+                                                    (4, "CT", "eco", "full_buy"))])
+        m = E.confront_matrices(E.side_table(rounds), np.random.default_rng(0))
+        self.assertEqual(E.check_symmetry(m), 0)
+        t = m.set_index(["side", "buy", "buy_opp"])
+        self.assertEqual((t.loc[("T", "eco", "full_buy"), "n"], t.loc[("T", "eco", "full_buy"), "taxa"]), (2, 0.5))
+        self.assertTrue(np.isnan(t.loc[("T", "eco", "eco"), "n"]))     # sem rounds = NA, não 0%
+
+
 @unittest.skipUnless(DB.exists(), "cs2.db ausente")
 class BancoReal(unittest.TestCase):
     @classmethod
