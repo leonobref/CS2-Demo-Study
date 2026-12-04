@@ -181,7 +181,7 @@ def three_variable(df, rng):
 
 def plot_threshold(curve, out):
     fig, axes = plt.subplots(1, 2, figsize=(11, 4), sharey=True)
-    names = {"pre": "pré-round", "full": "pós-primeira eliminação"}
+    names = {"pre": "pré-round", "full": "pós-abertura"}
     for ax, scen in zip(axes, ["pre", "full"]):
         c = curve[curve["cenario"] == scen]
         for col, lab, st in (("revocacao_CT", "Revocação CT", "--"), ("revocacao_TR", "Revocação TR", "-."),

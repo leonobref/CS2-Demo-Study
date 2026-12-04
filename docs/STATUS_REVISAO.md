@@ -6,7 +6,7 @@ Acompanha o plano de `docs/AUDITORIA_TCC.md` (Seção 7). Estados: CONCLUÍDO, P
 |---|---|---|
 | 1. Correções no código | **CONCLUÍDO** (03/12/2026, não commitado) | 4 defeitos corrigidos, 12 testes novos, resultados regenerados |
 | 2. Análises com dados existentes | **CONCLUÍDO** (03/12/2026, não commitado) | P1-02, P1-01, P1-06, P1-07, P2-02 (LOTO); 4 testes novos (48 no total) |
-| 3. Texto da monografia | PENDENTE | Inclui atualizar os números da Seção 1.4 abaixo |
+| 3. Texto da monografia | **CONCLUÍDO em parte** (03/12/2026) | Tudo o que não depende do autor; ver Seção 3. Monografia fora do Git (backup em `../_backup_2026-12-03_pre_etapa3`) |
 | 4. Literatura e reprodutibilidade | PENDENTE | P1-05, P2-05, P2-04 |
 | 5. Opcionais | PENDENTE / BLOQUEADO | P2-01 e P2-02 cronológica dependem de dados externos |
 
@@ -186,3 +186,40 @@ O modelo reproduz bem os cenários mais comuns (diferença ≤ 4 p.p.) e **super
 - Incluir a tabela de razões de chances e cenários do modelo de três variáveis, com a conferência observada.
 - Incluir as métricas por classe e a validação por campeonato na seção de análises complementares.
 - Ajustar a frase sobre "decisões de compra" para "capacidade material no início do round".
+
+---
+
+## 3. Etapa 3 — texto da monografia
+
+Feito só o que não depende de decisão do autor. Compilação local (MiKTeX, pdfLaTeX + BibTeX): **74 páginas, sem erros, sem referências ou citações indefinidas e sem caixas largas demais**. Todos os números novos foram gerados a partir dos CSV de `results/`, e os da lista da Seção 1.4 foram atualizados (busca final sem sobras).
+
+| Item | O que mudou | Onde |
+|---|---|---|
+| P0-04 | "equivalente ou superior" → desempenho competitivo, sem ganho detectável; parágrafo explicando que ausência de diferença não é equivalência; XGBoost de profundidade 1 = modelo aditivo, sem falar em linearidade; granadas: "sem ganho preditivo detectável, na representação adotada" e discussão do que a contagem não mede | resumo, abstract, cap. 5 e 6 |
+| P0-02 | "Cenário completo" → **"pós-abertura"** (texto, tabelas, figuras); os 3 rounds sem abertura; granadas por detonação; ajuste do pré-processamento só no treino; nota de que "pré-round + granadas" já usa a abertura; novo **Apêndice C, dicionário temporal** | cap. 4, 5, apêndices; títulos das figuras no código |
+| P0-01 | Nova seção 5.2 **"Validação e Integridade dos Dados Extraídos"**, com tabela das 11 verificações e a ressalva de que não houve conferência externa | cap. 5 |
+| P1-01 | Classificação "operacional" (capacidade material, não intenção); limites como operacionalização do autor; sensibilidade e comprado × trazido no texto | cap. 4 e 5 |
+| P1-02 | Figura das matrizes de confronto e sua interpretação | cap. 5 |
+| P1-03 | Fisher e BH como filtro exploratório; definição de regra robusta; critério de seleção da tabela de regras (robusta, ≥ 90 rounds no antecedente); frase do "qualquer *lift*" removida; contagens atualizadas | cap. 2, 4 e 5 |
+| P1-04 | "Protopersonas" no método (o Apêndice das personas e os mapas de empatia aguardam o autor) | cap. 4 |
+| P1-06 | Tabelas de razões de chances e de cenários previstos × observados do modelo de três variáveis, com a ressalva sobre o *eco* | cap. 5 |
+| P1-07 | Revocação por classe, limiar 0,445 e acurácia balanceada | cap. 5 |
+| P1-08 | KAST definido formalmente; "taxa de *kill* próxima"; zonas estatísticas; teste *t* exploratório; exclusão das kills após a decisão; correção do caixa da prorrogação | cap. 4, apêndice B |
+| P2-02 | Tabela de validação por campeonato | cap. 4 e 5 |
+| Seção 6 da revisão | Vitória CT com bomba plantada; pistol "predominantemente"; ticks, eventos e estados; regularização L2 e o parâmetro C; empates na ROC-AUC (meio acerto); Brier = discriminação + calibração; ECE e inclinação definidos com referência; importância por permutação com variáveis correlacionadas; Python 3.12; siglas MD1 e WPA | cap. 2 e 4, siglas |
+| Limitações | Novas: inferência nas regras, validação externa, sensibilidade da classificação | cap. 6 |
+
+**Referências novas** (dados bibliográficos escritos de memória; **conferir antes da entrega**): Naeini, Cooper e Hauskrecht (2015), AAAI, pp. 2901–2907 (ECE); Cox (1958), *Biometrika* 45(3/4), pp. 562–565 (inclinação de calibração); Fisher, Rudin e Dominici (2019), *JMLR* 20(177), pp. 1–81 (importância por permutação).
+
+### 3.1 Pendências que dependem do autor
+
+| Item | Situação |
+|---|---|
+| P0-03 título e objetivos | AGUARDA AUTOR/ORIENTADOR. Propostas na `AUDITORIA_TCC.md` |
+| P0-05 banca e data | AGUARDA AUTOR (`\pendente` na folha de aprovação) |
+| P0-05 fonte dos preços | AGUARDA AUTOR (`\pendente` no cap. 4); sugestão: arquivos do jogo ou página oficial de atualizações da Valve |
+| P1-04 personas | AGUARDA AUTOR: o material original existe? Se não, remover as menções a mapas de empatia em vez de reconstruí-los (`\pendente` no apêndice) |
+| LAN houses (cap. 1) | Conferir se Assumpção (2023) sustenta o período citado |
+| Figura do pipeline | A seta da EDA ainda sai de `feat_*`; corrigir `figuras/fontes/pipeline.tex` e gerar o PDF (agora há LaTeX local) |
+
+Etapa 4 (literatura: P1-05; reprodutibilidade: P2-05; esquema: P2-04) segue pendente.
