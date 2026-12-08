@@ -15,6 +15,9 @@
 
 # Datasets exportados
 *.csv
+!docs/PLACARES_HLTV.csv
+!docs/AMOSTRA_JOGADORES_HLTV.csv
+!docs/MANIFESTO_COLETA.csv
 *.parquet
 *.feather
 *.jsonl
