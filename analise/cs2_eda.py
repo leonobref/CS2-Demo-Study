@@ -46,7 +46,7 @@ from scipy.ndimage import gaussian_filter
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # raiz: cs2_common
 from cs2_common import (BUY_ORDER, after_freeze, buy_types, canonical_team, fill_kill_teams,
-                        fix_overtime_money, is_enemy_kill, live_only,
+                        first_enemy_kills, fix_overtime_money, is_enemy_kill, live_only,
                         sample_ticks, snapshot_filter, team_buys)
 
 warnings.filterwarnings("ignore", category=FutureWarning)
@@ -989,8 +989,7 @@ def plot_win_rates(data: dict, output_dir: Path = None):
     # 1. Opening kill → win rate
     ax = axes[0]
     if not kills.empty and "round_num" in kills.columns:
-        valid = live_only(kills[is_enemy_kill(kills)], rounds)
-        opening = valid.sort_values("tick").drop_duplicates(["match_id","round_num"])[["match_id","round_num","attacker_team"]]
+        opening = first_enemy_kills(kills, rounds)[["match_id", "round_num", "attacker_team"]]
         opening = opening.merge(rounds[["match_id","round_num","winner_team"]],
                                 on=["match_id","round_num"])
         opening["won_opening"] = (opening["attacker_team"] == opening["winner_team"]).astype(int)

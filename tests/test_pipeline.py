@@ -108,6 +108,17 @@ class Features(unittest.TestCase):
         self.assertEqual(out["opening_side"].iloc[0], "CT")
         self.assertEqual(out["t_molotovs_pre"].iloc[0], 1)   # Inferno = molotov
 
+    def test_abertura_desempata_pela_ordem_de_gravacao(self):
+        eventos = kills((9, "A", "T", "B", "CT"), (9, "C", "CT", "D", "T")).assign(id=[12, 11])
+        self.assertEqual(C.first_enemy_kills(eventos, ROUND)["id"].tolist(), [11])
+
+    def test_leitura_nao_cria_banco_ausente(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "inexistente.db"
+            with self.assertRaises(sqlite3.OperationalError):
+                M.load_tables(str(path))
+            self.assertFalse(path.exists())
+
     def test_round_sem_abertura_nao_usa_o_futuro(self):
         eco = pd.DataFrame(columns=["match_id", "round_num", "steam_id", "team_label"])
         gr = pd.DataFrame([dict(match_id=1, round_num=1, tick=900, thrower_steam_id="A",

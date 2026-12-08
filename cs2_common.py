@@ -210,6 +210,13 @@ def live_only(events: pd.DataFrame, rounds: pd.DataFrame) -> pd.DataFrame:
     return e[e["tick"] <= e["tick_round_end"]].drop(columns="tick_round_end")
 
 
+def first_enemy_kills(kills: pd.DataFrame, rounds: pd.DataFrame) -> pd.DataFrame:
+    """Primeira eliminação válida por round; em empate de tick, ordem de gravação."""
+    valid = live_only(kills[is_enemy_kill(kills)], rounds)
+    order = ["tick", "id"] if "id" in valid else ["tick"]
+    return valid.sort_values(order, kind="stable").drop_duplicates(["match_id", "round_num"])
+
+
 # =============================================================================
 # AMOSTRAGEM DE player_ticks
 # =============================================================================

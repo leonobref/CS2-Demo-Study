@@ -54,8 +54,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # raiz: cs2_common
 from cs2_common import (SIDES, TICKRATE, canonical_team, fill_kill_teams, fix_overtime_money,
-                        is_enemy_kill,
-                        is_pistol_round, live_only, series_key, side_lookup, team_buys)
+                        first_enemy_kills, is_pistol_round, series_key, side_lookup, team_buys)
 
 log = logging.getLogger("cs2_model_data")
 
@@ -77,7 +76,7 @@ def _read(conn, sql: str) -> pd.DataFrame:
 
 def load_tables(db_path: str) -> dict:
     """Carrega as tabelas necessárias (player_ticks não é lida — pesada demais)."""
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)
     try:
         t = {
             "matches": _read(conn, "SELECT id AS match_id, demo_file, map_name FROM matches"),
@@ -95,7 +94,7 @@ def load_tables(db_path: str) -> dict:
                 WHERE round_num > 0 AND team_label IN ('T', 'CT')
             """),
             "kills": _read(conn, """
-                SELECT match_id, round_num, tick, attacker_steam_id, attacker_team,
+                SELECT id, match_id, round_num, tick, attacker_steam_id, attacker_team,
                        victim_steam_id, victim_team, weapon
                 FROM kills
                 WHERE round_num > 0
@@ -217,13 +216,9 @@ def opening_features(kills: pd.DataFrame, grenades: pd.DataFrame,
                      rounds: pd.DataFrame, economy: pd.DataFrame) -> pd.DataFrame:
     sides = side_lookup(economy)
     k = fill_kill_teams(kills, economy)
-    # Ordenação estável: kills no mesmo tick ficam na ordem dos eventos da demo
-    k = live_only(k[is_enemy_kill(k)], rounds).sort_values("tick", kind="stable")
-    k["killer_side"] = k["attacker_team"]
-    first = k.groupby(["match_id", "round_num"]).head(1)
-
-    op = first[["match_id", "round_num", "tick", "killer_side", "weapon"]].rename(
-        columns={"tick": "opening_tick", "killer_side": "opening_side",
+    first = first_enemy_kills(k, rounds)
+    op = first[["match_id", "round_num", "tick", "attacker_team", "weapon"]].rename(
+        columns={"tick": "opening_tick", "attacker_team": "opening_side",
                  "weapon": "opening_weapon"})
     op = rounds[["match_id", "round_num", "tick_freeze_end", "tick_round_end"]].merge(
         op, on=["match_id", "round_num"], how="left")
