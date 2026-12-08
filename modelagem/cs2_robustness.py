@@ -284,6 +284,7 @@ def main():
                 comp.append({"comparacao": f"{s}: logistica - {m}",
                              **diff_ci(Y[s], preds[s, "logistica"], preds[s, m], BOOT[s])})
     for a, b in [("completo", "pré-round"),
+                 ("pré-round + primeira eliminação", "pré-round"),
                  ("pré-round", "só equipamento total dos dois lados"),
                  ("completo", "completo sem granadas"),
                  ("pré-round + granadas", "pré-round"),

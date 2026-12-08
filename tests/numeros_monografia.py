@@ -78,10 +78,7 @@ def tabela_ablacao():
 def tabela_grupos():
     g = pd.read_csv(RES / "robustez/permutacao_grupos.csv")
     g = g[g.modelo == "logistica"].set_index(["cenario", "grupo"])
-    def num(v):
-        return f"${f3(v)}$" if round(v, 3) < 0 else f3(abs(v))
-
-    cell = lambda s, k: (f"{num(g.loc[(s, k), 'mean'])} ({f3(g.loc[(s, k), 'std'])})"
+    cell = lambda s, k: (f"{sg(g.loc[(s, k), 'mean'])} ({f3(g.loc[(s, k), 'std'])})"
                          if (s, k) in g.index else "---")
     return "\n".join(f"{k[0].upper() + k[1:]} & {cell('pre', k)} & {cell('full', k)} \\\\"
                      for k in ("economia", "primeira eliminação", "placar e fase", "mapa", "granadas")) + "\n"
